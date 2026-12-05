@@ -1,4 +1,4 @@
-import { cornersW } from '../../core/geometry';
+import { cornersW, toWorldPt } from '../../core/geometry';
 import { numAt, stateAt } from '../../core/props';
 import { drawLayer } from '../../core/render';
 import type { Layer, LayerState, Pt } from '../../core/types';
@@ -156,8 +156,9 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
     c.stroke();
   }
   // selection boxes + transform handles
-  const sel = ed.selLayers().filter((l) => l.visible);
+  const sel = ed.selLayers().filter((l) => l.visible), EL = ed.editPathLayer();
   for (const L of sel) {
+    if (L === EL) continue;
     const S = stateAt(L, t), cs = screenCorners(L, S);
     c.save();
     c.strokeStyle = L.locked ? '#7d838e' : ACC;
@@ -192,6 +193,30 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
       c.lineTo(ctr.x, ctr.y + 5);
       c.stroke();
     }
+  }
+  // path point editing: control polygon + draggable points
+  if (EL) {
+    const S = stateAt(EL, t);
+    const pts = EL.props.pts.map((p) => { const w = toWorldPt(S, p[0], p[1]); return ed.toScreen(w[0], w[1]); });
+    c.save();
+    c.strokeStyle = 'rgba(91,140,255,.85)';
+    c.lineWidth = 1;
+    if (EL.props.smooth) c.setLineDash([3, 3]);
+    c.beginPath();
+    pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
+    if (EL.props.closed) c.closePath();
+    c.stroke();
+    c.setLineDash([]);
+    c.lineWidth = 1.5;
+    pts.forEach((p, i) => {
+      c.fillStyle = i === ui.editPt ? ACC : '#fff';
+      c.strokeStyle = ACC;
+      c.beginPath();
+      c.rect(p.x - 4.5, p.y - 4.5, 9, 9);
+      c.fill();
+      c.stroke();
+    });
+    c.restore();
   }
   // marquee
   if (ui.marquee) {

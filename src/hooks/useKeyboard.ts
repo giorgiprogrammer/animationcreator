@@ -38,16 +38,25 @@ export function useKeyboard() {
       if (mod || e.altKey) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
+        if (ed.ui.pen) return ed.undoPenPoint();
+        if (ed.editPathLayer()) return ed.deletePathPoint();
         if (ed.ui.selKeys.size) ed.deleteSelectedKeys(); else ed.deleteLayers();
         return;
       }
       if (e.key === 'Escape') {
         if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); }
+        else if (ed.editPathLayer()) ed.exitPathEdit();
         else if (ed.ui.tool !== 'select') ed.setTool('select');
         else { ed.ui.selKeys.clear(); ed.setSel([]); }
         return;
       }
-      if (e.key === 'Enter' && ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); return; }
+      if (e.key === 'Enter') {
+        if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); return; }
+        if (ed.editPathLayer()) return ed.exitPathEdit();
+        const P = ed.primary();
+        if (P?.type === 'path' && ed.ui.sel.length === 1) return ed.enterPathEdit(P);
+        return;
+      }
       if (e.key === 'F9') { e.preventDefault(); ed.easeSelected('easeInOut'); return; }
       if (e.key === 'Home') { e.preventDefault(); ed.pauseIfPlaying(); ed.setTime(0); return; }
       if (e.key === 'End') { e.preventDefault(); ed.pauseIfPlaying(); ed.setTime(ed.doc.duration); return; }
@@ -61,6 +70,12 @@ export function useKeyboard() {
         e.preventDefault();
         const d = e.shiftKey ? 10 : 1;
         const dx = e.key === 'ArrowLeft' ? -d : e.key === 'ArrowRight' ? d : 0, dy = e.key === 'ArrowUp' ? -d : e.key === 'ArrowDown' ? d : 0;
+        const EL = ed.editPathLayer(), pi = ed.ui.editPt;
+        if (EL && pi !== null) {
+          const [px, py] = EL.props.pts[pi];
+          ed.act(() => ed.setPathPoint(pi, px + dx, py + dy));
+          return;
+        }
         const ls = ed.selLayers().filter((l) => !l.locked);
         if (ls.length) {
           const tt = ed.curT();

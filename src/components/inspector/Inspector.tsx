@@ -1,4 +1,4 @@
-import { Copy, Diamond, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Copy, Diamond, PenTool, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { BZ_PRESETS, bzOf, EASE_LABEL } from '../../core/easing';
 import { FPS_OPTIONS, TYPE_NAME } from '../../core/model';
 import { hasAnim, PMAP, valueAt } from '../../core/props';
@@ -96,16 +96,33 @@ function ShapeFields({ L }: { L: Layer }) {
             options={[['Inter', 'Inter'], ['JetBrains Mono', 'JetBrains Mono'], ['Georgia', 'Georgia'], ['system-ui', 'System UI']]} />
         </>
       );
-    case 'path':
+    case 'path': {
+      const editing = ed.ui.editPath === L.id, i = ed.ui.editPt, pt = editing && i !== null ? P.pts[i] : undefined;
       return (
         <>
           <div className="g2">
             <Check label="Closed" checked={P.closed} disabled={dis} onChange={(v) => ed.setStatic('closed', v)} />
             <Check label="Smooth" checked={P.smooth} disabled={dis} onChange={(v) => ed.setStatic('smooth', v)} />
           </div>
-          <p className="note">{P.pts.length} points. Scale and rotate it with the handles, or draw a new one with the pen (P).</p>
+          <button type="button" className={'btn full' + (editing ? ' primary' : '')} disabled={dis || !L.visible}
+            onClick={() => (editing ? ed.exitPathEdit() : ed.enterPathEdit(L))}>
+            <PenTool size={14} /> {editing ? 'Done editing points' : 'Edit points'}
+          </button>
+          {pt && i !== null && (
+            <div className="g2" style={{ marginTop: 8 }}>
+              <NumField label={`Point ${i + 1} X`} value={pt[0]} dec={1} onChange={(v) => ed.setPathPoint(i, v, P.pts[i][1])} />
+              <NumField label={`Point ${i + 1} Y`} value={pt[1]} dec={1} onChange={(v) => ed.setPathPoint(i, P.pts[i][0], v)} />
+            </div>
+          )}
+          <p className="note">
+            {P.pts.length} points.{' '}
+            {editing
+              ? 'Drag points on the stage (Shift keeps them on a line) · double-click the outline to add one · Delete removes the selected point · arrows nudge it.'
+              : 'Double-click the path on the stage, press Enter, or use Edit points to move its points; the shape follows.'}
+          </p>
         </>
       );
+    }
   }
 }
 

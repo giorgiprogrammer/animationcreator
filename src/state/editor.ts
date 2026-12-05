@@ -23,6 +23,10 @@ export interface UIState {
   selKeys: Set<string>;
   expanded: Set<string>;
   pen: { pts: Pt2[] } | null;
+  /** id of the path layer whose points are being edited */
+  editPath: string | null;
+  /** selected point index while editing a path */
+  editPt: number | null;
   hover: Layer | null;
   marquee: { a: Pt; b: Pt; base: string[] } | null;
   mouse: Pt | null;
@@ -78,7 +82,7 @@ class Editor {
     this.ui = {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)),
-      pen: null, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, toast: null,
+      pen: null, editPath: null, editPt: null, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, toast: null,
     };
   }
 
@@ -177,6 +181,7 @@ class Editor {
       const e = km.get(id);
       if (!e || !this.ui.sel.includes(e.L.id)) this.ui.selKeys.delete(id);
     }
+    if (this.ui.editPath && (this.ui.sel.length !== 1 || this.ui.sel[0] !== this.ui.editPath)) this.ui.editPath = this.ui.editPt = null;
     this.changed();
   };
   toggleSel = (id: string) => this.setSel(this.ui.sel.includes(id) ? this.ui.sel.filter((i) => i !== id) : [...this.ui.sel, id]);
@@ -199,6 +204,9 @@ class Editor {
     const km = this.keyIndex();
     for (const id of [...this.ui.selKeys]) if (!km.has(id)) this.ui.selKeys.delete(id);
     if (this.ui.hover && !this.doc.layers.includes(this.ui.hover)) this.ui.hover = null;
+    const ep = this.editPathLayer();
+    if (!ep) this.ui.editPath = this.ui.editPt = null;
+    else if (this.ui.editPt !== null && this.ui.editPt >= ep.props.pts.length) this.ui.editPt = null;
   }
 
   /* ---------- time & playback ---------- */
@@ -489,6 +497,7 @@ class Editor {
     this.act(() => { this.doc = d; });
     this.ui.sel = [];
     this.ui.selKeys.clear();
+    this.ui.editPath = this.ui.editPt = null;
     this.ui.expanded = new Set(d.layers.map((l) => l.id));
     this.ui.time = 0;
     this.fit();
@@ -502,6 +511,7 @@ class Editor {
   /* ---------- tools, pen ---------- */
   setTool = (t: Tool) => {
     if (this.ui.tool === 'pen' && t !== 'pen' && this.ui.pen) this.finishPen(false);
+    if (t !== 'select') this.ui.editPath = this.ui.editPt = null;
     this.ui.tool = t;
     this.changed();
   };
@@ -518,6 +528,61 @@ class Editor {
       fill: col, stroke: close ? '#ffffff' : col, strokeWidth: close ? 0 : 4,
     }, this.newName('path'));
     this.act(() => this.addLayer(L));
+    this.toast('Path created · double-click it or press Enter to edit its points');
+  };
+  /** Drop the last pen point while drawing (Backspace). */
+  undoPenPoint = () => {
+    if (!this.ui.pen) return;
+    this.ui.pen.pts.pop();
+    if (!this.ui.pen.pts.length) this.ui.pen = null;
+    this.redraw();
+  };
+
+  /* ---------- path point editing ---------- */
+  /** The path layer in point-edit mode, if it still exists and is editable. */
+  editPathLayer = () => {
+    const id = this.ui.editPath, L = id ? this.byId(id) : undefined;
+    return L && L.type === 'path' && !L.locked && L.visible ? L : null;
+  };
+  enterPathEdit = (L: Layer | null = this.primary()) => {
+    if (!L || L.type !== 'path') return this.toast('Select a path to edit its points');
+    if (L.locked) return this.toast('Unlock the layer to edit its points');
+    if (!L.visible) return this.toast('Show the layer to edit its points');
+    if (this.ui.tool !== 'select') this.setTool('select');
+    this.ui.sel = [L.id];
+    this.ui.selKeys.clear();
+    this.ui.editPath = L.id;
+    this.ui.editPt = null;
+    this.changed();
+  };
+  exitPathEdit = () => {
+    if (!this.ui.editPath) return;
+    this.ui.editPath = this.ui.editPt = null;
+    this.changed();
+  };
+  selectPathPoint = (i: number | null) => { this.ui.editPt = i; this.changed(); };
+  /** Move point `i` (layer-local coords). Call inside begin()/end(). */
+  setPathPoint = (i: number, x: number, y: number) => {
+    const L = this.editPathLayer();
+    if (!L || !L.props.pts[i]) return;
+    L.props.pts[i] = [num(x, 2), num(y, 2)];
+    this.changed();
+  };
+  insertPathPoint = (i: number, p: Pt2) => {
+    const L = this.editPathLayer();
+    if (!L) return;
+    this.act(() => L.props.pts.splice(i, 0, [num(p[0], 2), num(p[1], 2)]));
+    this.ui.editPt = i;
+    this.changed();
+  };
+  deletePathPoint = () => {
+    const L = this.editPathLayer(), i = this.ui.editPt;
+    if (!L || i === null) return this.toast('Click a point first, then press Delete');
+    const min = L.props.closed ? 3 : 2;
+    if (L.props.pts.length <= min) return this.toast(`A ${L.props.closed ? 'closed' : 'open'} path needs at least ${min} points`);
+    this.act(() => L.props.pts.splice(i, 1));
+    this.ui.editPt = null;
+    this.changed();
   };
 
   /* ---------- view ---------- */

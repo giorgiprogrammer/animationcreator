@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { geom, pointInPath, pointInStroke, toLocal, type Bounds } from '../../core/geometry';
+import { geom, pointInPath, pointInStroke, toLocal, toWorldPt, type Bounds } from '../../core/geometry';
 import { mkLayer } from '../../core/model';
 import { numAt, stateAt } from '../../core/props';
-import type { Layer, LayerState, Pt } from '../../core/types';
-import { num } from '../../core/util';
+import type { Layer, LayerState, Pt, Pt2 } from '../../core/types';
+import { clamp, num } from '../../core/util';
 import { ed, type Tool } from '../../state/editor';
 import { useEd } from '../../state/hooks';
 import { drawStage, rotHandle, screenCorners } from './drawStage';
@@ -17,12 +17,15 @@ const TOOL_HINT: Partial<Record<Tool, string>> = {
   hand: 'Drag to pan · Ctrl + wheel to zoom',
 };
 
+const EDIT_HINT = 'Drag points to reshape · double-click the outline to add a point · Del removes the selected point · Enter or Esc to finish';
+
 type Drag =
   | { k: 'pan'; s: Pt; px: number; py: number }
   | { k: 'create'; L: Layer; w0: Pt }
   | { k: 'move'; w0: Pt; moved: boolean; starts: { L: Layer; x: number; y: number }[] }
   | { k: 'scale'; L: Layer; S0: LayerState; i: number; b: Bounds; moved: boolean }
   | { k: 'rot'; L: Layer; S0: LayerState; prev: number; acc: number; moved: boolean }
+  | { k: 'vertex'; L: Layer; i: number; S: LayerState }
   | { k: 'marquee' };
 
 /** Space-bar state shared with the keyboard hook: hold Space + drag pans, a tap toggles playback. */
@@ -47,7 +50,43 @@ function hitLayer(wx: number, wy: number): Layer | null {
   return null;
 }
 
+/** Screen positions of a path's points. */
+export function pathScreenPts(L: Layer, S: LayerState): Pt[] {
+  return L.props.pts.map((p) => {
+    const w = toWorldPt(S, p[0], p[1]);
+    return ed.toScreen(w[0], w[1]);
+  });
+}
+
+function vertexAt(L: Layer, sx: number, sy: number) {
+  const pts = pathScreenPts(L, stateAt(L, ed.curT()));
+  for (let i = pts.length - 1; i >= 0; i--) if (Math.hypot(pts[i].x - sx, pts[i].y - sy) < 8) return i;
+  return -1;
+}
+
+/** Nearest spot on the path's control polygon within `tol` screen px: where a new point would go. */
+function segmentAt(L: Layer, s: Pt, tol: number): { i: number; p: Pt2 } | null {
+  const pts = pathScreenPts(L, stateAt(L, ed.curT())), n = pts.length, segs = L.props.closed ? n : n - 1;
+  let best: { i: number; u: number } | null = null, bd = tol;
+  for (let i = 0; i < segs; i++) {
+    const a = pts[i], b = pts[(i + 1) % n], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+    const u = l2 ? clamp(((s.x - a.x) * dx + (s.y - a.y) * dy) / l2, 0, 1) : 0;
+    const d = Math.hypot(a.x + dx * u - s.x, a.y + dy * u - s.y);
+    if (d < bd) { bd = d; best = { i, u }; }
+  }
+  if (!best) return null;
+  const A = L.props.pts[best.i], B = L.props.pts[(best.i + 1) % n];
+  return { i: best.i + 1, p: [A[0] + (B[0] - A[0]) * best.u, A[1] + (B[1] - A[1]) * best.u] };
+}
+
+function onPathStroke(L: Layer, w: Pt) {
+  const S = stateAt(L, ed.curT()), lp = toLocal(S, w.x, w.y);
+  if (!lp) return false;
+  return pointInStroke(geom(L).path, lp.x, lp.y, Math.max(L.props.strokeWidth, 12 / ed.ui.zoom / Math.max(Math.abs(S.scaleX), Math.abs(S.scaleY), 0.01)));
+}
+
 function handleAt(sx: number, sy: number): { k: 'scale'; i: number } | { k: 'rot' } | null {
+  if (ed.editPathLayer()) return null;
   const sel = ed.selLayers().filter((l) => l.visible);
   if (sel.length !== 1 || sel[0].locked) return null;
   const cs = screenCorners(sel[0], stateAt(sel[0], ed.curT()));
@@ -65,6 +104,7 @@ export function Stage() {
   const hudRef = useRef<HTMLDivElement>(null);
   const tool = useEd(() => ed.ui.tool);
   const zoom = useEd(() => ed.ui.zoom);
+  const editing = useEd(() => ed.ui.editPath !== null);
 
   // resize + draw loop
   useEffect(() => {
@@ -117,9 +157,8 @@ export function Stage() {
       });
       ed.setSel([...m.base, ...hits.map((L) => L.id)]);
     };
-    const penClick = (w: Pt, s: Pt, detail: number) => {
+    const penClick = (w: Pt, s: Pt) => {
       const P = (ed.ui.pen ??= { pts: [] });
-      if (detail >= 2 && P.pts.length >= 2) { ed.finishPen(false); ed.setTool('select'); return; }
       if (P.pts.length > 2) {
         const f = ed.toScreen(P.pts[0][0], P.pts[0][1]);
         if (Math.hypot(f.x - s.x, f.y - s.y) < 9) { ed.finishPen(true); ed.setTool('select'); return; }
@@ -142,7 +181,7 @@ export function Stage() {
       if (e.button !== 0) return;
       cv.setPointerCapture(e.pointerId);
       const tool = ed.ui.tool;
-      if (tool === 'pen') return penClick(w, s, e.detail);
+      if (tool === 'pen') return penClick(w, s);
       if (tool === 'text') {
         const L = mkLayer('text', { x: num(w.x, 1), y: num(w.y, 1) }, ed.newName('text'));
         ed.act(() => ed.addLayer(L));
@@ -161,6 +200,20 @@ export function Stage() {
         drag = { k: 'create', L, w0: w };
         ed.dragging = true;
         return;
+      }
+      const EL = ed.editPathLayer();
+      if (EL) {
+        const vi = vertexAt(EL, s.x, s.y);
+        if (vi >= 0) {
+          ed.selectPathPoint(vi);
+          ed.begin();
+          ed.dragging = true;
+          drag = { k: 'vertex', L: EL, i: vi, S: stateAt(EL, ed.curT()) };
+          return;
+        }
+        const onStroke = onPathStroke(EL, w), seg = segmentAt(EL, s, onStroke ? Infinity : 10);
+        if (seg || onStroke || hitLayer(w.x, w.y) === EL) return ed.selectPathPoint(null);
+        ed.exitPathEdit(); // clicked elsewhere: leave point editing and treat it as a normal click
       }
       const h = handleAt(s.x, s.y);
       if (h) {
@@ -197,6 +250,12 @@ export function Stage() {
       if (ed.ui.rulers || ed.ui.pen) ed.redraw();
       if (!drag) {
         let cur = baseCursor();
+        const EL = ed.editPathLayer();
+        if (EL && ed.ui.tool === 'select' && !space.held) {
+          cv.style.cursor = vertexAt(EL, s.x, s.y) >= 0 ? 'move' : onPathStroke(EL, w) ? 'copy' : 'default';
+          if (ed.ui.hover) { ed.ui.hover = null; ed.redraw(); }
+          return;
+        }
         if (ed.ui.tool === 'select' && !space.held) {
           const h = handleAt(s.x, s.y);
           let L: Layer | null = null;
@@ -267,6 +326,17 @@ export function Stage() {
           ed.changed();
           break;
         }
+        case 'vertex': {
+          let lp = toLocal(d.S, w.x, w.y);
+          if (!lp) break;
+          if (e.shiftKey) {
+            // constrain to the point's original horizontal / vertical line
+            const o = d.L.props.pts[d.i];
+            lp = Math.abs(lp.x - o[0]) > Math.abs(lp.y - o[1]) ? { x: lp.x, y: o[1] } : { x: o[0], y: lp.y };
+          }
+          ed.setPathPoint(d.i, lp.x, lp.y);
+          break;
+        }
         case 'marquee':
           ed.ui.marquee!.b = s;
           marqueeSelect();
@@ -289,6 +359,30 @@ export function Stage() {
       } else if (d.k === 'marquee') ed.ui.marquee = null;
       else ed.end();
       ed.changed();
+    };
+
+    // pointerdown carries no click count in Chrome, so double-clicks are handled here
+    const dbl = (e: MouseEvent) => {
+      const s = spos(e), w = ed.toWorld(s.x, s.y);
+      if (ed.ui.tool === 'pen') {
+        const P = ed.ui.pen;
+        if (!P) return;
+        const n = P.pts.length;
+        // the second click of the double-click added a duplicate point: drop it
+        if (n >= 2 && Math.hypot(P.pts[n - 1][0] - P.pts[n - 2][0], P.pts[n - 1][1] - P.pts[n - 2][1]) * ed.ui.zoom < 4) P.pts.pop();
+        if (P.pts.length >= 2) { ed.finishPen(false); ed.setTool('select'); }
+        return;
+      }
+      if (ed.ui.tool !== 'select' || e.shiftKey) return;
+      const EL = ed.editPathLayer();
+      if (EL) {
+        if (vertexAt(EL, s.x, s.y) >= 0) return;
+        const seg = segmentAt(EL, s, onPathStroke(EL, w) ? Infinity : 10);
+        if (seg) ed.insertPathPoint(seg.i, seg.p);
+        return;
+      }
+      const L = hitLayer(w.x, w.y);
+      if (L?.type === 'path') ed.enterPathEdit(L);
     };
 
     const leave = () => {
@@ -316,6 +410,7 @@ export function Stage() {
     cv.addEventListener('pointerup', up);
     cv.addEventListener('lostpointercapture', up);
     cv.addEventListener('pointerleave', leave);
+    cv.addEventListener('dblclick', dbl);
     cv.addEventListener('wheel', wheel, { passive: false });
     cv.addEventListener('contextmenu', noMenu);
     updHud();
@@ -325,6 +420,7 @@ export function Stage() {
       cv.removeEventListener('pointerup', up);
       cv.removeEventListener('lostpointercapture', up);
       cv.removeEventListener('pointerleave', leave);
+      cv.removeEventListener('dblclick', dbl);
       cv.removeEventListener('wheel', wheel);
       cv.removeEventListener('contextmenu', noMenu);
     };
@@ -340,7 +436,7 @@ export function Stage() {
   return (
     <section id="stage" ref={wrap} aria-label="Stage">
       <canvas id="cv" ref={cvRef} />
-      {TOOL_HINT[tool] && <div id="hint">{TOOL_HINT[tool]}</div>}
+      {(editing || TOOL_HINT[tool]) && <div id="hint">{editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
       <div id="hud" ref={hudRef} />
     </section>
   );
