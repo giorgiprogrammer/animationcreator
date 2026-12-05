@@ -46,6 +46,7 @@ export function useKeyboard() {
       }
       if (e.key === 'Escape') {
         if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); }
+        else if (ed.cropLayer()) ed.exitCrop();
         else if (ed.editPathLayer()) ed.exitPathEdit();
         else if (ed.ui.tool !== 'select') ed.setTool('select');
         else { ed.ui.selKeys.clear(); ed.setSel([]); }
@@ -53,9 +54,11 @@ export function useKeyboard() {
       }
       if (e.key === 'Enter') {
         if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); return; }
+        if (ed.cropLayer()) return ed.exitCrop();
         if (ed.editPathLayer()) return ed.exitPathEdit();
         const P = ed.primary();
         if (P?.type === 'path' && ed.ui.sel.length === 1) return ed.enterPathEdit(P);
+        if (P?.type === 'image' && ed.ui.sel.length === 1) return ed.enterCrop(P);
         return;
       }
       if (e.key === 'F9') { e.preventDefault(); ed.easeSelected('easeInOut'); return; }

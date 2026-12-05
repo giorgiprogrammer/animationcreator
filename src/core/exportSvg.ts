@@ -1,5 +1,5 @@
 import { getAsset } from './assets';
-import { pathD, starPts } from './geometry';
+import { cropOf, pathD, starPts } from './geometry';
 import { filterCss, hasAnim, stateAt } from './props';
 import type { Doc, Layer, LayerState } from './types';
 import { clamp, esc, hex2rgb, num } from './util';
@@ -45,7 +45,10 @@ export function shapeSVG(L: Layer, id = 'ms') {
       const box = `x="${n(-P.w / 2)}" y="${n(-P.h / 2)}" width="${n(P.w)}" height="${n(P.h)}"`;
       const clip = r > 0 ? `<clipPath id="${id}-clip"><rect ${box} rx="${r}"/></clipPath>` : '';
       const flip = P.flipX || P.flipY ? ` transform="scale(${P.flipX ? -1 : 1} ${P.flipY ? -1 : 1})"` : '';
-      const pic = a ? `<image href="${esc(a.src)}" ${box} preserveAspectRatio="none"${flip}/>` : `<rect ${box} fill="#80889640"/>`;
+      const cr = cropOf(P), vb = a ? [cr.x * a.w, cr.y * a.h, cr.w * a.w, cr.h * a.h].map(n).join(' ') : '';
+      const pic = a
+        ? `<g${flip}><svg ${box} viewBox="${vb}" preserveAspectRatio="none"><image href="${esc(a.src)}" width="${a.w}" height="${a.h}"/></svg></g>`
+        : `<rect ${box} fill="#80889640"/>`;
       const border = P.strokeWidth > 0 ? `<rect ${box} rx="${r}" fill="none"${st}/>` : '';
       return clip + (r > 0 ? `<g clip-path="url(#${id}-clip)">${pic}</g>` : pic) + border;
     }

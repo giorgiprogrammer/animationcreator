@@ -1,5 +1,5 @@
 import { imageFor } from './assets';
-import { fontOf, geom } from './geometry';
+import { cropOf, fontOf, geom } from './geometry';
 import { filterCss, stateAt } from './props';
 import type { Doc, Layer, LayerState } from './types';
 import { clamp } from './util';
@@ -53,8 +53,9 @@ function drawImageLayer(c: CanvasRenderingContext2D, L: Layer) {
   c.save();
   if (P.radius > 0) c.clip(path);
   if (img) {
+    const cr = cropOf(P), iw = img.naturalWidth || 512, ih = img.naturalHeight || 512;
     c.scale(P.flipX ? -1 : 1, P.flipY ? -1 : 1);
-    c.drawImage(img, -P.w / 2, -P.h / 2, P.w, P.h);
+    c.drawImage(img, cr.x * iw, cr.y * ih, cr.w * iw, cr.h * ih, -P.w / 2, -P.h / 2, P.w, P.h);
   } else {
     // picture missing or still loading: a neutral placeholder keeps the layer visible and selectable
     c.fillStyle = 'rgba(128,136,150,.25)';

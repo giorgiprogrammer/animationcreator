@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { geom, pointInPath, pointInStroke, toLocal, toWorldPt, type Bounds } from '../../core/geometry';
+import { geom, pictureRect, pointInPath, pointInStroke, toLocal, toWorldPt, type Bounds } from '../../core/geometry';
 import { mkLayer } from '../../core/model';
 import { numAt, stateAt } from '../../core/props';
 import type { Layer, LayerState, Pt, Pt2 } from '../../core/types';
@@ -7,7 +7,7 @@ import { clamp, num } from '../../core/util';
 import { ed, type Tool } from '../../state/editor';
 import { importFiles } from '../../state/importFiles';
 import { useEd } from '../../state/hooks';
-import { drawStage, rotHandle, screenCorners } from './drawStage';
+import { cropHandles, drawStage, rotHandle, screenCorners } from './drawStage';
 
 const TOOL_HINT: Partial<Record<Tool, string>> = {
   pen: 'Click to add points · click the first point to close · Enter or double-click to finish · Esc to stop',
@@ -18,6 +18,7 @@ const TOOL_HINT: Partial<Record<Tool, string>> = {
   hand: 'Drag to pan · Ctrl + wheel to zoom',
 };
 
+const CROP_HINT = 'Drag the handles to crop · drag inside to move the frame · Shift keeps the proportions · Enter, Esc or double-click to finish';
 const EDIT_HINT = 'Drag points to reshape · double-click the outline to add a point · Del removes the selected point · Enter or Esc to finish';
 
 type Drag =
@@ -27,6 +28,8 @@ type Drag =
   | { k: 'scale'; L: Layer; S0: LayerState; i: number; b: Bounds; moved: boolean }
   | { k: 'rot'; L: Layer; S0: LayerState; prev: number; acc: number; moved: boolean }
   | { k: 'vertex'; L: Layer; i: number; S: LayerState }
+  /** h: crop handle 0–7 (see cropHandles) or 8 = move the frame */
+  | { k: 'crop'; L: Layer; S: LayerState; pic: Bounds; r0: [number, number, number, number]; h: number; p0: Pt }
   | { k: 'marquee' };
 
 /** Space-bar state shared with the keyboard hook: hold Space + drag pans, a tap toggles playback. */
@@ -86,8 +89,17 @@ function onPathStroke(L: Layer, w: Pt) {
   return pointInStroke(geom(L).path, lp.x, lp.y, Math.max(L.props.strokeWidth, 12 / ed.ui.zoom / Math.max(Math.abs(S.scaleX), Math.abs(S.scaleY), 0.01)));
 }
 
+/** What a press at screen (sx, sy) / world w does in crop mode: a handle 0–7, 8 to move the frame, -1 outside. */
+function cropHit(L: Layer, sx: number, sy: number, w: Pt) {
+  const S = stateAt(L, ed.curT()), hs = cropHandles(L, S);
+  for (let i = 0; i < 8; i++) if (Math.hypot(hs[i].x - sx, hs[i].y - sy) < 9) return i;
+  const lp = toLocal(S, w.x, w.y), pic = pictureRect(L.props);
+  return lp && lp.x >= pic.x && lp.x <= pic.x + pic.w && lp.y >= pic.y && lp.y <= pic.y + pic.h ? 8 : -1;
+}
+const CROP_CURSOR = ['nwse-resize', 'nesw-resize', 'nwse-resize', 'nesw-resize', 'ns-resize', 'ew-resize', 'ns-resize', 'ew-resize', 'move'];
+
 function handleAt(sx: number, sy: number): { k: 'scale'; i: number } | { k: 'rot' } | null {
-  if (ed.editPathLayer()) return null;
+  if (ed.editPathLayer() || ed.cropLayer()) return null;
   const sel = ed.selLayers().filter((l) => l.visible);
   if (sel.length !== 1 || sel[0].locked) return null;
   const cs = screenCorners(sel[0], stateAt(sel[0], ed.curT()));
@@ -106,6 +118,7 @@ export function Stage() {
   const tool = useEd(() => ed.ui.tool);
   const zoom = useEd(() => ed.ui.zoom);
   const editing = useEd(() => ed.ui.editPath !== null);
+  const cropping = useEd(() => ed.ui.crop !== null);
   const [dropping, setDropping] = useState(false);
 
   // drop pictures (or a scene .json) anywhere on the page; on the stage they land where they are dropped
@@ -228,6 +241,17 @@ export function Stage() {
         ed.dragging = true;
         return;
       }
+      const CL = ed.cropLayer();
+      if (CL) {
+        const h = cropHit(CL, s.x, s.y, w), S = stateAt(CL, ed.curT()), p0 = toLocal(S, w.x, w.y), P = CL.props;
+        if (h >= 0 && p0) {
+          ed.begin();
+          ed.dragging = true;
+          drag = { k: 'crop', L: CL, S, pic: pictureRect(P), r0: [-P.w / 2, -P.h / 2, P.w / 2, P.h / 2], h, p0 };
+          return;
+        }
+        ed.exitCrop(); // clicked elsewhere: finish cropping and treat it as a normal click
+      }
       const EL = ed.editPathLayer();
       if (EL) {
         const vi = vertexAt(EL, s.x, s.y);
@@ -277,6 +301,13 @@ export function Stage() {
       if (ed.ui.rulers || ed.ui.pen) ed.redraw();
       if (!drag) {
         let cur = baseCursor();
+        const CL = ed.cropLayer();
+        if (CL && ed.ui.tool === 'select' && !space.held) {
+          const h = cropHit(CL, s.x, s.y, w);
+          cv.style.cursor = h >= 0 ? CROP_CURSOR[h] : 'default';
+          if (ed.ui.hover) { ed.ui.hover = null; ed.redraw(); }
+          return;
+        }
         const EL = ed.editPathLayer();
         if (EL && ed.ui.tool === 'select' && !space.held) {
           cv.style.cursor = vertexAt(EL, s.x, s.y) >= 0 ? 'move' : onPathStroke(EL, w) ? 'copy' : 'default';
@@ -365,6 +396,37 @@ export function Stage() {
           ed.setPathPoint(d.i, lp.x, lp.y);
           break;
         }
+        case 'crop': {
+          const lp = toLocal(d.S, w.x, w.y);
+          if (!lp) break;
+          const { pic, r0, h } = d, MIN = 2;
+          const dx = lp.x - d.p0.x, dy = lp.y - d.p0.y;
+          let [l, t, r, b] = r0;
+          if (h === 8) {
+            const mx = clamp(dx, pic.x - r0[0], pic.x + pic.w - r0[2]), my = clamp(dy, pic.y - r0[1], pic.y + pic.h - r0[3]);
+            l += mx; r += mx; t += my; b += my;
+          } else {
+            const L_ = [0, 3, 7].includes(h), R_ = [1, 2, 5].includes(h), T_ = [0, 1, 4].includes(h), B_ = [2, 3, 6].includes(h);
+            if (L_) l = clamp(r0[0] + dx, pic.x, r0[2] - MIN);
+            if (R_) r = clamp(r0[2] + dx, r0[0] + MIN, pic.x + pic.w);
+            if (T_) t = clamp(r0[1] + dy, pic.y, r0[3] - MIN);
+            if (B_) b = clamp(r0[3] + dy, r0[1] + MIN, pic.y + pic.h);
+            if (e.shiftKey && h < 4) {
+              // keep the frame's proportions, anchored at the opposite corner, inside the picture
+              const ratio = (r0[2] - r0[0]) / (r0[3] - r0[1]), ax = L_ ? r : l, ay = T_ ? b : t;
+              let fw = r - l, fh = b - t;
+              if (fw / fh > ratio) fh = fw / ratio; else fw = fh * ratio;
+              const maxW = L_ ? ax - pic.x : pic.x + pic.w - ax, maxH = T_ ? ay - pic.y : pic.y + pic.h - ay;
+              const k = Math.min(1, maxW / fw, maxH / fh);
+              fw *= k;
+              fh *= k;
+              if (L_) l = ax - fw; else r = ax + fw;
+              if (T_) t = ay - fh; else b = ay + fh;
+            }
+          }
+          ed.setCropRect(d.L, d.S, pic, l, t, r, b);
+          break;
+        }
         case 'marquee':
           ed.ui.marquee!.b = s;
           marqueeSelect();
@@ -402,6 +464,7 @@ export function Stage() {
         return;
       }
       if (ed.ui.tool !== 'select' || e.shiftKey) return;
+      if (ed.cropLayer()) return ed.exitCrop();
       const EL = ed.editPathLayer();
       if (EL) {
         if (vertexAt(EL, s.x, s.y) >= 0) return;
@@ -411,6 +474,7 @@ export function Stage() {
       }
       const L = hitLayer(w.x, w.y);
       if (L?.type === 'path') ed.enterPathEdit(L);
+      else if (L?.type === 'image') ed.enterCrop(L);
     };
 
     const leave = () => {
@@ -464,7 +528,7 @@ export function Stage() {
   return (
     <section id="stage" ref={wrap} aria-label="Stage">
       <canvas id="cv" ref={cvRef} />
-      {(editing || TOOL_HINT[tool]) && <div id="hint">{editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
+      {(cropping || editing || TOOL_HINT[tool]) && <div id="hint">{cropping ? CROP_HINT : editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
       <div id="hud" ref={hudRef} />
       {dropping && <div id="dropzone">Drop pictures to add them as image layers</div>}
     </section>

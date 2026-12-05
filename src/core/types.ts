@@ -45,6 +45,11 @@ export interface LayerProps {
   asset: string;
   flipX: boolean;
   flipY: boolean;
+  /** image crop as fractions (0–1) of the source picture */
+  cropX: number;
+  cropY: number;
+  cropW: number;
+  cropH: number;
   /** effects (any layer), animatable */
   blur: number;
   brightness: number;

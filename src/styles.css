@@ -245,3 +245,7 @@ input[type=color]::-moz-color-swatch{border:1px solid rgba(255,255,255,.18);bord
 .btn.on{border-color:var(--acc);color:var(--acc)}
 .btnrow+.btnrow{margin-top:6px}
 .note.warn{color:var(--danger)}
+.cropbox{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.cropbox .chips{margin:8px 0}
+.imgcrop{position:relative;overflow:hidden;max-height:100%}
+.imgprev .imgcrop img{position:absolute;max-width:none;max-height:none;object-fit:fill}

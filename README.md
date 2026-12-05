@@ -22,6 +22,7 @@ npm run dev      # გახსენით http://localhost:5173
 - PNG, JPG, WebP, GIF (პირველი კადრი) და SVG. 2048px-ზე დიდი სურათი მცირდება.
 - სურათები ინახება IndexedDB-ში; Save JSON ფაილში ჩაშენებულია, ასე რომ ფაილი სრულად გადასატანია.
 - მანიპულაციები: გადატანა, ზომა (პროპორციით, Shift ათავისუფლებს), ბრუნვა, opacity, Flip H/V, კუთხეების მომრგვალება, ჩარჩო, Fit/Fill artboard, Original size, Replace.
+- Crop: სურათზე ორმაგი კლიკი, Enter ან Inspector › Crop. სახელურებით ჭრი, შიგნით თრევით ჩარჩოს აადგილებ, Shift ინარჩუნებს პროპორციას; მზა პროპორციები 1:1, 4:3, 3:4, 16:9, 9:16 და ზუსტი X/Y/W/H პიქსელებში. Enter/Esc ასრულებს.
 - Effects (ყველა ფენაზე, keyframe-ებით): Blur, Brightness, Contrast, Saturation, Hue.
 
 ## სტრუქტურა

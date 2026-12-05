@@ -15,7 +15,7 @@ export function baseProps(type: LayerType): LayerProps {
     radius: 0, points: 5, inner: 0.45,
     text: 'Text', fontSize: 48, fontWeight: 700, fontFamily: 'Inter',
     pts: [], closed: false, smooth: false,
-    asset: '', flipX: false, flipY: false,
+    asset: '', flipX: false, flipY: false, cropX: 0, cropY: 0, cropW: 1, cropH: 1,
     blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0,
   };
   if (type === 'rect') b.radius = 12;

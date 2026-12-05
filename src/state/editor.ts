@@ -1,7 +1,8 @@
 import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, PALETTE } from '../core/model';
 import { onAssetChange, getAsset } from '../core/assets';
-import { animProps, EFFECT_KEYS, keyAt, valueAt } from '../core/props';
-import type { AnimKey, Asset, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
+import { cropOf, pictureRect, toWorldPt, type Bounds } from '../core/geometry';
+import { animProps, EFFECT_KEYS, keyAt, stateAt, valueAt } from '../core/props';
+import type { AnimKey, Asset, LayerState, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
@@ -28,6 +29,8 @@ export interface UIState {
   editPath: string | null;
   /** selected point index while editing a path */
   editPt: number | null;
+  /** id of the image layer being cropped */
+  crop: string | null;
   hover: Layer | null;
   marquee: { a: Pt; b: Pt; base: string[] } | null;
   mouse: Pt | null;
@@ -84,7 +87,7 @@ class Editor {
     this.ui = {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)),
-      pen: null, editPath: null, editPt: null, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, toast: null,
+      pen: null, editPath: null, editPt: null, crop: null, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, toast: null,
     };
   }
 
@@ -184,6 +187,7 @@ class Editor {
       if (!e || !this.ui.sel.includes(e.L.id)) this.ui.selKeys.delete(id);
     }
     if (this.ui.editPath && (this.ui.sel.length !== 1 || this.ui.sel[0] !== this.ui.editPath)) this.ui.editPath = this.ui.editPt = null;
+    if (this.ui.crop && (this.ui.sel.length !== 1 || this.ui.sel[0] !== this.ui.crop)) this.ui.crop = null;
     this.changed();
   };
   toggleSel = (id: string) => this.setSel(this.ui.sel.includes(id) ? this.ui.sel.filter((i) => i !== id) : [...this.ui.sel, id]);
@@ -209,6 +213,7 @@ class Editor {
     const ep = this.editPathLayer();
     if (!ep) this.ui.editPath = this.ui.editPt = null;
     else if (this.ui.editPt !== null && this.ui.editPt >= ep.props.pts.length) this.ui.editPt = null;
+    if (!this.cropLayer()) this.ui.crop = null;
   }
 
   /* ---------- time & playback ---------- */
@@ -521,11 +526,12 @@ class Editor {
     const d = this.doc;
     this.act(() => {
       for (const L of ls) {
-        const a = getAsset(L.props.asset), r = a ? a.w / a.h : L.props.w / Math.max(1e-6, L.props.h);
+        const a = getAsset(L.props.asset), cr = cropOf(L.props);
+        const r = a ? (a.w * cr.w) / (a.h * cr.h) : L.props.w / Math.max(1e-6, L.props.h);
         if (mode === 'original') {
           if (!a) continue;
-          L.props.w = a.w;
-          L.props.h = a.h;
+          L.props.w = num(a.w * cr.w, 1);
+          L.props.h = num(a.h * cr.h, 1);
           continue;
         }
         const k = mode === 'fit' ? Math.min(d.width / r, d.height) : Math.max(d.width / r, d.height);
@@ -543,11 +549,69 @@ class Editor {
   replaceImage = (L: Layer, a: Asset) => {
     if (L.locked || L.type !== 'image') return;
     this.act(() => {
-      L.props.asset = a.id;
-      L.props.h = num((L.props.w * a.h) / a.w, 1);
+      Object.assign(L.props, { asset: a.id, h: num((L.props.w * a.h) / a.w, 1), cropX: 0, cropY: 0, cropW: 1, cropH: 1 });
     });
     this.toast(`Picture replaced with ${a.name}`);
   };
+  /* ---------- image crop ---------- */
+  /** The image layer in crop mode, if it is still there and editable. */
+  cropLayer = () => {
+    const id = this.ui.crop, L = id ? this.byId(id) : undefined;
+    return L && L.type === 'image' && !L.locked && L.visible ? L : null;
+  };
+  enterCrop = (L: Layer | null = this.primary()) => {
+    if (!L || L.type !== 'image') return this.toast('Select an image to crop it');
+    if (L.locked) return this.toast('Unlock the layer to crop it');
+    if (!L.visible) return this.toast('Show the layer to crop it');
+    this.pauseIfPlaying();
+    if (this.ui.tool !== 'select') this.setTool('select');
+    this.ui.sel = [L.id];
+    this.ui.selKeys.clear();
+    this.ui.editPath = this.ui.editPt = null;
+    this.ui.crop = L.id;
+    this.changed();
+  };
+  exitCrop = () => {
+    if (!this.ui.crop) return;
+    this.ui.crop = null;
+    this.changed();
+  };
+  /**
+   * Crop to the box (l,t)–(r,b) in the layer frame `S` (layer-local units), where the whole picture spans `pic`.
+   * The picture stays where it is on stage: size, crop and position change together. Call inside begin()/end().
+   */
+  setCropRect = (L: Layer, S: LayerState, pic: Bounds, l: number, t: number, r: number, b: number) => {
+    if (L.locked) return;
+    const P = L.props, w = r - l, h = b - t;
+    const dx = (l - pic.x) / pic.w, dy = (t - pic.y) / pic.h, dw = w / pic.w, dh = h / pic.h;
+    P.cropW = num(dw, 6);
+    P.cropH = num(dh, 6);
+    P.cropX = num(P.flipX ? 1 - dx - dw : dx, 6);
+    P.cropY = num(P.flipY ? 1 - dy - dh : dy, 6);
+    P.w = num(w, 2);
+    P.h = num(h, 2);
+    const c = toWorldPt(S, (l + r) / 2, (t + b) / 2);
+    this.setProp(L, 'x', num(c[0], 2));
+    this.setProp(L, 'y', num(c[1], 2));
+    this.changed();
+  };
+  /** Crop to a source rectangle given as fractions of the picture. Call inside begin()/end(). */
+  cropTo = (L: Layer, src: Bounds) => {
+    const P = L.props, S = stateAt(L, this.curT()), pic = pictureRect(P);
+    const w = clamp(src.w, 0.001, 1), h = clamp(src.h, 0.001, 1), x = clamp(src.x, 0, 1 - w), y = clamp(src.y, 0, 1 - h);
+    const dx = P.flipX ? 1 - x - w : x, dy = P.flipY ? 1 - y - h : y;
+    this.setCropRect(L, S, pic, pic.x + dx * pic.w, pic.y + dy * pic.h, pic.x + (dx + w) * pic.w, pic.y + (dy + h) * pic.h);
+  };
+  /** Largest crop with on-screen aspect `ratio` (w / h), centred on the current crop and kept inside the picture. */
+  cropAspect = (L: Layer, ratio: number) => {
+    const S = stateAt(L, this.curT()), pic = pictureRect(L.props);
+    const rl = (ratio * Math.abs(S.scaleY || 1)) / Math.abs(S.scaleX || 1);
+    const w = Math.min(pic.w, pic.h * rl), h = w / rl;
+    const l = clamp(-w / 2, pic.x, pic.x + pic.w - w), t = clamp(-h / 2, pic.y, pic.y + pic.h - h);
+    this.act(() => this.setCropRect(L, S, pic, l, t, l + w, t + h));
+  };
+  resetCrop = (L: Layer) => this.act(() => this.cropTo(L, { x: 0, y: 0, w: 1, h: 1 }));
+
   /** Remove all effects (and their keyframes) from the selected layers. */
   resetEffects = () => {
     this.act(() => {
@@ -567,7 +631,7 @@ class Editor {
     this.act(() => { this.doc = d; });
     this.ui.sel = [];
     this.ui.selKeys.clear();
-    this.ui.editPath = this.ui.editPt = null;
+    this.ui.editPath = this.ui.editPt = this.ui.crop = null;
     this.ui.expanded = new Set(d.layers.map((l) => l.id));
     this.ui.time = 0;
     this.fit();
@@ -581,7 +645,7 @@ class Editor {
   /* ---------- tools, pen ---------- */
   setTool = (t: Tool) => {
     if (this.ui.tool === 'pen' && t !== 'pen' && this.ui.pen) this.finishPen(false);
-    if (t !== 'select') this.ui.editPath = this.ui.editPt = null;
+    if (t !== 'select') this.ui.editPath = this.ui.editPt = this.ui.crop = null;
     this.ui.tool = t;
     this.changed();
   };
@@ -621,6 +685,7 @@ class Editor {
     if (this.ui.tool !== 'select') this.setTool('select');
     this.ui.sel = [L.id];
     this.ui.selKeys.clear();
+    this.ui.crop = null;
     this.ui.editPath = L.id;
     this.ui.editPt = null;
     this.changed();

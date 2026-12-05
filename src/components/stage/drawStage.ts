@@ -1,4 +1,5 @@
-import { cornersW, toWorldPt } from '../../core/geometry';
+import { imageFor } from '../../core/assets';
+import { cornersW, pictureRect, toWorldPt } from '../../core/geometry';
 import { numAt, stateAt } from '../../core/props';
 import { drawLayer } from '../../core/render';
 import type { Layer, LayerState, Pt } from '../../core/types';
@@ -17,6 +18,62 @@ export function rotHandle(cs: Pt[]) {
   const l = Math.hypot(dx, dy);
   if (l < 1e-3) { dx = 0; dy = -1; } else { dx /= l; dy /= l; }
   return { tm, p: { x: tm.x + dx * 26, y: tm.y + dy * 26 } };
+}
+
+/** Crop handles in screen space: corners tl, tr, br, bl, then the middles of the top, right, bottom and left edges. */
+export function cropHandles(L: Layer, S: LayerState): Pt[] {
+  const w = L.props.w / 2, h = L.props.h / 2;
+  return ([[-w, -h], [w, -h], [w, h], [-w, h], [0, -h], [w, 0], [0, h], [-w, 0]] as const).map(([x, y]) => {
+    const p = toWorldPt(S, x, y);
+    return ed.toScreen(p[0], p[1]);
+  });
+}
+
+function drawCrop(c: CanvasRenderingContext2D, L: Layer, S: LayerState) {
+  const { ui, view } = ed, P = L.props, img = imageFor(P.asset), pic = pictureRect(P), k = view.dpr * ui.zoom;
+  // the whole picture, dimmed, with the cropped part drawn normally on top
+  c.save();
+  c.setTransform(k, 0, 0, k, view.dpr * ui.panX, view.dpr * ui.panY);
+  c.save();
+  c.translate(S.x, S.y);
+  c.rotate((S.rotation * Math.PI) / 180);
+  c.scale(S.scaleX, S.scaleY);
+  if (img) {
+    const fx = P.flipX ? -1 : 1, fy = P.flipY ? -1 : 1;
+    c.globalAlpha = 0.35;
+    c.scale(fx, fy);
+    c.drawImage(img, fx < 0 ? -(pic.x + pic.w) : pic.x, fy < 0 ? -(pic.y + pic.h) : pic.y, pic.w, pic.h);
+  }
+  c.restore();
+  drawLayer(c, L, S);
+  c.restore();
+  // frame, rule-of-thirds guides, handles
+  const hs = cropHandles(L, S), cs = hs.slice(0, 4);
+  c.save();
+  c.strokeStyle = 'rgba(255,255,255,.35)';
+  c.lineWidth = 1;
+  c.beginPath();
+  for (const f of [1 / 3, 2 / 3]) {
+    const lerp = (a: Pt, b: Pt) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f });
+    const v0 = lerp(cs[0], cs[1]), v1 = lerp(cs[3], cs[2]), h0 = lerp(cs[0], cs[3]), h1 = lerp(cs[1], cs[2]);
+    c.moveTo(v0.x, v0.y);
+    c.lineTo(v1.x, v1.y);
+    c.moveTo(h0.x, h0.y);
+    c.lineTo(h1.x, h1.y);
+  }
+  c.stroke();
+  c.strokeStyle = '#fff';
+  c.lineWidth = 1.5;
+  poly(c, cs);
+  c.stroke();
+  c.fillStyle = '#fff';
+  c.strokeStyle = ACC;
+  hs.forEach((p, i) => {
+    const r = i < 4 ? 5 : 4;
+    c.fillRect(p.x - r, p.y - r, r * 2, r * 2);
+    c.strokeRect(p.x - r, p.y - r, r * 2, r * 2);
+  });
+  c.restore();
 }
 
 function poly(c: CanvasRenderingContext2D, cs: Pt[]) {
@@ -156,9 +213,10 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
     c.stroke();
   }
   // selection boxes + transform handles
-  const sel = ed.selLayers().filter((l) => l.visible), EL = ed.editPathLayer();
+  const sel = ed.selLayers().filter((l) => l.visible), EL = ed.editPathLayer(), CL = ed.cropLayer();
+  if (CL) drawCrop(c, CL, stateAt(CL, t));
   for (const L of sel) {
-    if (L === EL) continue;
+    if (L === EL || L === CL) continue;
     const S = stateAt(L, t), cs = screenCorners(L, S);
     c.save();
     c.strokeStyle = L.locked ? '#7d838e' : ACC;

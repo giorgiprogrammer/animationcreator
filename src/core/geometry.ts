@@ -76,6 +76,24 @@ export function geom(L: Layer): { path: Path2D; b: Bounds } {
   }
 }
 
+/** Source crop of an image layer as fractions of the picture, clamped to valid values. */
+export function cropOf(P: LayerProps): Bounds {
+  const w = clamp(P.cropW, 0.001, 1), h = clamp(P.cropH, 0.001, 1);
+  return { x: clamp(P.cropX, 0, 1 - w), y: clamp(P.cropY, 0, 1 - h), w, h };
+}
+
+/** The crop as it appears on stage (mirrored when the picture is flipped). */
+export function dispCrop(P: LayerProps): Bounds {
+  const c = cropOf(P);
+  return { x: P.flipX ? 1 - c.x - c.w : c.x, y: P.flipY ? 1 - c.y - c.h : c.y, w: c.w, h: c.h };
+}
+
+/** The whole, uncropped picture in layer-local units (the visible crop is the w × h box around the origin). */
+export function pictureRect(P: LayerProps): Bounds {
+  const d = dispCrop(P), w = P.w / d.w, h = P.h / d.h;
+  return { x: -P.w / 2 - d.x * w, y: -P.h / 2 - d.y * h, w, h };
+}
+
 /** World point → layer-local point (null when the layer is scaled to zero). */
 export function toLocal(S: LayerState, wx: number, wy: number): Pt | null {
   if (Math.abs(S.scaleX) < 1e-6 || Math.abs(S.scaleY) < 1e-6) return null;

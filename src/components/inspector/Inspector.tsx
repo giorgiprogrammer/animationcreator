@@ -1,6 +1,7 @@
-import { Copy, Diamond, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Copy, Crop, Diamond, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
+import { cropOf } from '../../core/geometry';
 import { BZ_PRESETS, bzOf, EASE_LABEL } from '../../core/easing';
 import { FPS_OPTIONS, TYPE_NAME } from '../../core/model';
 import { hasAnim, PMAP, valueAt } from '../../core/props';
@@ -132,6 +133,19 @@ function ShapeFields({ L }: { L: Layer }) {
   }
 }
 
+/** The picture as it shows on stage: cropped and flipped. */
+function CropPreview({ src, name, aw, ah, L, flip }: { src: string; name: string; aw: number; ah: number; L: Layer; flip: string }) {
+  const cr = cropOf(L.props), ratio = (cr.w * aw) / (cr.h * ah);
+  return (
+    <div className="imgprev">
+      <div className="imgcrop" style={{ width: `min(100%, ${96 * ratio}px)`, aspectRatio: String(ratio), transform: flip }}>
+        <img src={src} alt={name}
+          style={{ width: `${100 / cr.w}%`, height: `${100 / cr.h}%`, left: `${(-cr.x / cr.w) * 100}%`, top: `${(-cr.y / cr.h) * 100}%` }} />
+      </div>
+    </div>
+  );
+}
+
 function ImageFields({ L }: { L: Layer }) {
   const P = L.props, dis = L.locked, a = getAsset(P.asset);
   const [keep, setKeep] = useState(true);
@@ -140,7 +154,7 @@ function ImageFields({ L }: { L: Layer }) {
   return (
     <>
       {a
-        ? <div className="imgprev"><img src={a.src} alt={a.name} style={{ transform: flip }} /></div>
+        ? <CropPreview src={a.src} name={a.name} aw={a.w} ah={a.h} L={L} flip={flip} />
         : <p className="note warn">This picture's data is missing (the scene was opened without it). Use Replace to pick it again.</p>}
       <div className="g2">
         <NumField label="W" value={P.w} dec={1} min={1} disabled={dis}
@@ -150,6 +164,7 @@ function ImageFields({ L }: { L: Layer }) {
       </div>
       <Check label="Keep aspect ratio" checked={keep} onChange={setKeep} />
       <NumField label="Corner radius" value={P.radius} dec={1} min={0} disabled={dis} onChange={(v) => ed.setStatic('radius', v)} />
+      <CropFields L={L} />
       <div className="btnrow" style={{ marginTop: 10 }}>
         <button type="button" className={'btn' + (P.flipX ? ' on' : '')} disabled={dis} aria-pressed={P.flipX}
           onClick={() => ed.act(() => ed.setStatic('flipX', !P.flipX))}><FlipHorizontal2 size={14} /> Flip H</button>
@@ -164,9 +179,43 @@ function ImageFields({ L }: { L: Layer }) {
       </div>
       <p className="note">
         {a ? `${a.name} · source ${a.w}×${a.h}px. ` : ''}
-        Corner handles keep the proportions (Shift frees them). Animate it with Transform, Opacity and Effects below.
+        Corner handles keep the proportions (Shift frees them). Double-click the picture or press Enter to crop it. Animate it with Transform, Opacity and Effects below.
       </p>
     </>
+  );
+}
+
+const ASPECTS: [string, number][] = [['1:1', 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['16:9', 16 / 9], ['9:16', 9 / 16]];
+
+function CropFields({ L }: { L: Layer }) {
+  const P = L.props, dis = L.locked, a = getAsset(P.asset), cr = cropOf(P), cropping = ed.ui.crop === L.id;
+  const full = cr.x === 0 && cr.y === 0 && cr.w === 1 && cr.h === 1;
+  // values in source pixels when the picture is known, else in percent
+  const sw = a?.w ?? 100, sh = a?.h ?? 100, unit = a ? 'px' : '%';
+  const set = (k: 'x' | 'y' | 'w' | 'h', v: number) => ed.cropTo(L, { ...cropOf(L.props), [k]: k === 'x' || k === 'w' ? v / sw : v / sh });
+  return (
+    <div className="cropbox">
+      <div className="btnrow">
+        <button type="button" className={'btn' + (cropping ? ' primary' : '')} disabled={dis || !L.visible}
+          onClick={() => (cropping ? ed.exitCrop() : ed.enterCrop(L))}>
+          <Crop size={14} /> {cropping ? 'Done cropping' : 'Crop'}
+        </button>
+        <button type="button" className="btn" disabled={dis || full} onClick={() => ed.resetCrop(L)}>Reset crop</button>
+      </div>
+      <div className="chips">
+        {ASPECTS.map(([n, r]) => (
+          <button key={n} type="button" className="chip" disabled={dis} title={`Crop to ${n}`} onClick={() => ed.cropAspect(L, r)}>{n}</button>
+        ))}
+      </div>
+      <div className="g2">
+        <NumField label="Crop X" value={cr.x * sw} dec={0} min={0} unit={unit} disabled={dis} onChange={(v) => set('x', v)} />
+        <NumField label="Crop Y" value={cr.y * sh} dec={0} min={0} unit={unit} disabled={dis} onChange={(v) => set('y', v)} />
+      </div>
+      <div className="g2">
+        <NumField label="Crop W" value={cr.w * sw} dec={0} min={1} unit={unit} disabled={dis} onChange={(v) => set('w', v)} />
+        <NumField label="Crop H" value={cr.h * sh} dec={0} min={1} unit={unit} disabled={dis} onChange={(v) => set('h', v)} />
+      </div>
+    </div>
   );
 }
 
