@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { geom, pointInPath, pointInStroke, toLocal, toWorldPt, type Bounds } from '../../core/geometry';
 import { mkLayer } from '../../core/model';
 import { numAt, stateAt } from '../../core/props';
 import type { Layer, LayerState, Pt, Pt2 } from '../../core/types';
 import { clamp, num } from '../../core/util';
 import { ed, type Tool } from '../../state/editor';
+import { importFiles } from '../../state/importFiles';
 import { useEd } from '../../state/hooks';
 import { drawStage, rotHandle, screenCorners } from './drawStage';
 
@@ -105,6 +106,32 @@ export function Stage() {
   const tool = useEd(() => ed.ui.tool);
   const zoom = useEd(() => ed.ui.zoom);
   const editing = useEd(() => ed.ui.editPath !== null);
+  const [dropping, setDropping] = useState(false);
+
+  // drop pictures (or a scene .json) anywhere on the page; on the stage they land where they are dropped
+  useEffect(() => {
+    const cv = cvRef.current!;
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = 'copy';
+      setDropping(true);
+    };
+    const leave = (e: DragEvent) => { if (!e.relatedTarget) setDropping(false); };
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setDropping(false);
+      const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+      const inside = x >= 0 && y >= 0 && x <= r.width && y <= r.height;
+      void importFiles([...e.dataTransfer!.files], inside ? ed.toWorld(x, y) : undefined);
+    };
+    addEventListener('dragover', over);
+    addEventListener('dragleave', leave);
+    addEventListener('drop', drop);
+    return () => { removeEventListener('dragover', over); removeEventListener('dragleave', leave); removeEventListener('drop', drop); };
+  }, []);
 
   // resize + draw loop
   useEffect(() => {
@@ -302,7 +329,8 @@ export function Stage() {
           const lx = co * dx + si * dy, ly = -si * dx + co * dy, b = d.b;
           const cx = [b.x, b.x + b.w, b.x + b.w, b.x][d.i], cy = [b.y, b.y, b.y + b.h, b.y + b.h][d.i];
           let sx = Math.abs(cx) > 1e-6 ? lx / cx : S0.scaleX, sy = Math.abs(cy) > 1e-6 ? ly / cy : S0.scaleY;
-          if (e.shiftKey) {
+          // pictures keep their proportions unless Shift is held; shapes the other way round
+          if (e.shiftKey !== (d.L.type === 'image')) {
             const kx = sx / (S0.scaleX || 1e-6), ky = sy / (S0.scaleY || 1e-6), k = Math.abs(kx) > Math.abs(ky) ? kx : ky;
             sx = S0.scaleX * k;
             sy = S0.scaleY * k;
@@ -438,6 +466,7 @@ export function Stage() {
       <canvas id="cv" ref={cvRef} />
       {(editing || TOOL_HINT[tool]) && <div id="hint">{editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
       <div id="hud" ref={hudRef} />
+      {dropping && <div id="dropzone">Drop pictures to add them as image layers</div>}
     </section>
   );
 }

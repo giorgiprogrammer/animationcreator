@@ -3,8 +3,8 @@ import { PROPS } from './props';
 import type { Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
 import { clamp, isHex, uid } from './util';
 
-export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path'];
-export const TYPE_NAME: Record<LayerType, string> = { rect: 'Rectangle', ellipse: 'Ellipse', star: 'Star', text: 'Text', path: 'Path' };
+export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path', 'image'];
+export const TYPE_NAME: Record<LayerType, string> = { rect: 'Rectangle', ellipse: 'Ellipse', star: 'Star', text: 'Text', path: 'Path', image: 'Image' };
 export const PALETTE = ['#5b8cff', '#ff6b6b', '#f2c14e', '#3ddc97', '#b06bff', '#ff9f5b', '#4fd1e8'];
 export const FPS_OPTIONS: Fps[] = [24, 30, 60];
 
@@ -15,11 +15,14 @@ export function baseProps(type: LayerType): LayerProps {
     radius: 0, points: 5, inner: 0.45,
     text: 'Text', fontSize: 48, fontWeight: 700, fontFamily: 'Inter',
     pts: [], closed: false, smooth: false,
+    asset: '', flipX: false, flipY: false,
+    blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0,
   };
   if (type === 'rect') b.radius = 12;
   if (type === 'star') b.fill = '#f2c14e';
   if (type === 'text') b.fill = '#ffffff';
   if (type === 'path') Object.assign(b, { fill: '#ff6b8b', stroke: '#ff6b8b', strokeWidth: 4 });
+  if (type === 'image') Object.assign(b, { fill: '#ffffff', stroke: '#ffffff' });
   return b;
 }
 

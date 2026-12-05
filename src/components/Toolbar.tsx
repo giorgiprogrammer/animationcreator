@@ -1,10 +1,10 @@
 import {
-  Download, FilePlus, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
+  Download, FilePlus, ImagePlus, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
   SlidersHorizontal, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { normalize } from '../core/model';
 import { ed, type Tool } from '../state/editor';
+import { importImages, openSceneFile } from '../state/importFiles';
 import { useVersion } from '../state/hooks';
 import { saveJSON } from '../utils/download';
 import { TYPE_ICONS } from './icons';
@@ -49,6 +49,8 @@ function FileMenu() {
           <hr />
           {item(FolderOpen, 'Open JSON…', () => fileIn.current?.click(), 'Ctrl O')}
           {item(Save, 'Save JSON', saveJSON, 'Ctrl S')}
+          <hr />
+          {item(ImagePlus, 'Import image…', importImages, 'I')}
           {item(Download, 'Export…', () => ed.openExport('json'), 'Ctrl E')}
         </div>
       )}
@@ -57,8 +59,7 @@ function FileMenu() {
           const f = e.target.files?.[0];
           e.target.value = '';
           if (!f) return;
-          try { ed.replaceDoc(normalize(JSON.parse(await f.text())), `Opened ${f.name}`); }
-          catch (err) { ed.toast('Could not open that file: ' + ((err as Error).message || 'invalid JSON')); }
+          await openSceneFile(f);
         }} />
     </>
   );
@@ -79,6 +80,9 @@ export function Toolbar() {
             <Icon size={16} />
           </button>
         ))}
+        <button className="ib" title="Import image (I) · or drop / paste pictures on the stage" aria-label="Import image" onClick={importImages}>
+          <ImagePlus size={16} />
+        </button>
       </div>
       <div className="sep" />
       <button className="ib" disabled={!ed.canUndo} onClick={ed.undo} title="Undo (Ctrl+Z)" aria-label="Undo"><Undo2 size={16} /></button>

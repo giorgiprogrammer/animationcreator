@@ -1,3 +1,4 @@
+import { sceneData } from '../core/assets';
 import { slugify } from '../core/util';
 import { ed } from '../state/editor';
 
@@ -15,7 +16,7 @@ export function downloadFile(name: string, data: string | Blob, type = 'applicat
 
 export const sceneFileBase = () => slugify(ed.doc.name);
 
-export const saveJSON = () => downloadFile(sceneFileBase() + '.json', JSON.stringify(ed.doc, null, 2), 'application/json');
+export const saveJSON = () => downloadFile(sceneFileBase() + '.json', JSON.stringify(sceneData(ed.doc), null, 2), 'application/json');
 
 export async function copyText(text: string, fallback?: HTMLTextAreaElement | null) {
   try {

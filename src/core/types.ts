@@ -1,7 +1,9 @@
-export type LayerType = 'rect' | 'ellipse' | 'star' | 'text' | 'path';
+export type LayerType = 'rect' | 'ellipse' | 'star' | 'text' | 'path' | 'image';
 export type Ease = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'bezier' | 'hold';
 export type Bz = [number, number, number, number];
-export type AnimKey = 'x' | 'y' | 'rotation' | 'scaleX' | 'scaleY' | 'opacity' | 'fill';
+export type AnimKey =
+  | 'x' | 'y' | 'rotation' | 'scaleX' | 'scaleY' | 'opacity' | 'fill'
+  | 'blur' | 'brightness' | 'contrast' | 'saturate' | 'hue';
 export type PropValue = number | string;
 export type Fps = 24 | 30 | 60;
 export type Pt2 = [number, number];
@@ -39,6 +41,16 @@ export interface LayerProps {
   pts: Pt2[];
   closed: boolean;
   smooth: boolean;
+  /** image layers: id of the image in the asset store */
+  asset: string;
+  flipX: boolean;
+  flipY: boolean;
+  /** effects (any layer), animatable */
+  blur: number;
+  brightness: number;
+  contrast: number;
+  saturate: number;
+  hue: number;
 }
 
 export type Tracks = Partial<Record<AnimKey, Keyframe[]>>;
@@ -76,6 +88,22 @@ export interface LayerState {
   scaleY: number;
   opacity: number;
   fill: string;
+  blur: number;
+  brightness: number;
+  contrast: number;
+  saturate: number;
+  hue: number;
+}
+
+/** An imported picture. Kept outside the document (IndexedDB) and bundled into saved JSON files. */
+export interface Asset {
+  id: string;
+  name: string;
+  /** data: URL */
+  src: string;
+  /** source pixel size */
+  w: number;
+  h: number;
 }
 
 export interface Pt {

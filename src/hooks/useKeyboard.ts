@@ -5,6 +5,7 @@ import { ed, type Tool } from '../state/editor';
 import { space } from '../components/stage/Stage';
 import { openFileRef } from '../components/Toolbar';
 import { saveJSON } from '../utils/download';
+import { importFiles, importImages } from '../state/importFiles';
 
 const TOOL_KEYS: Record<string, Tool> = { v: 'select', r: 'rect', e: 'ellipse', s: 'star', t: 'text', p: 'pen', h: 'hand' };
 
@@ -94,6 +95,7 @@ export function useKeyboard() {
       if (e.key === '-' || e.key === '_') return ed.zoomAt(ed.ui.zoom / 1.25);
       if (e.shiftKey && k === 'r') return ed.toggle('rulers');
       if (!e.shiftKey && TOOL_KEYS[k]) return ed.setTool(TOOL_KEYS[k]);
+      if (k === 'i' && !e.shiftKey) { void importImages(); return; }
       if (k === 'g') return ed.toggle('grid');
       if (k === 'k') return ed.keySelected();
       if (k === 'l') return ed.act(() => ed.setDocProp('loop', !ed.doc.loop));
@@ -105,9 +107,23 @@ export function useKeyboard() {
       if (!space.used) ed.togglePlay();
     };
     const blur = () => { space.held = false; };
+    const paste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (ed.ui.exportTab || t.closest?.('input,textarea,select,[contenteditable]')) return;
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+      if (!files.length) return;
+      e.preventDefault();
+      void importFiles(files);
+    };
     addEventListener('keydown', down);
     addEventListener('keyup', up);
     addEventListener('blur', blur);
-    return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); removeEventListener('blur', blur); };
+    addEventListener('paste', paste);
+    return () => {
+      removeEventListener('keydown', down);
+      removeEventListener('keyup', up);
+      removeEventListener('blur', blur);
+      removeEventListener('paste', paste);
+    };
   }, []);
 }

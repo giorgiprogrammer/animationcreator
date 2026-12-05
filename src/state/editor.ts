@@ -1,6 +1,7 @@
 import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, PALETTE } from '../core/model';
-import { animProps, keyAt, valueAt } from '../core/props';
-import type { AnimKey, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
+import { onAssetChange, getAsset } from '../core/assets';
+import { animProps, EFFECT_KEYS, keyAt, valueAt } from '../core/props';
+import type { AnimKey, Asset, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
@@ -75,6 +76,7 @@ class Editor {
 
   constructor() {
     this.doc = loadSaved() ?? demoDoc();
+    onAssetChange(() => this.changed());
     const first = this.doc.layers.find((l) => l.name === 'Ball') ?? this.doc.layers[0];
     let reduce = false;
     try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { /* old browsers */ }
@@ -490,6 +492,74 @@ class Editor {
     const any = this.doc.layers.some((l) => this.ui.expanded.has(l.id));
     this.ui.expanded = new Set(any ? [] : this.doc.layers.map((l) => l.id));
     this.changed();
+  };
+
+  /* ---------- images ---------- */
+  private uniqueName(base: string) {
+    const names = new Set(this.doc.layers.map((l) => l.name));
+    let n = base, i = 2;
+    while (names.has(n)) n = `${base} ${i++}`;
+    return n;
+  }
+  /** Add one image layer per picture, fitted inside the artboard, at `at` (default: artboard centre). */
+  addImages = (assets: Asset[], at?: Pt) => {
+    const d = this.doc, c = at ?? { x: d.width / 2, y: d.height / 2 };
+    const ls = assets.map((a, i) => {
+      const k = Math.min(1, (d.width * 0.8) / a.w, (d.height * 0.8) / a.h);
+      return mkLayer('image', { asset: a.id, w: num(a.w * k, 1), h: num(a.h * k, 1), x: num(c.x + i * 24, 1), y: num(c.y + i * 24, 1) }, this.uniqueName(a.name));
+    });
+    this.act(() => {
+      for (const L of ls) { this.doc.layers.unshift(L); this.ui.expanded.add(L.id); }
+    });
+    if (this.ui.tool !== 'select') this.setTool('select');
+    this.setSel(ls.map((l) => l.id));
+  };
+  /** Size the selected images: their source pixel size, or contained in / covering the artboard (centred). */
+  sizeImages = (mode: 'original' | 'fit' | 'cover') => {
+    const ls = this.selLayers().filter((l) => l.type === 'image' && !l.locked);
+    if (!ls.length) return;
+    const d = this.doc;
+    this.act(() => {
+      for (const L of ls) {
+        const a = getAsset(L.props.asset), r = a ? a.w / a.h : L.props.w / Math.max(1e-6, L.props.h);
+        if (mode === 'original') {
+          if (!a) continue;
+          L.props.w = a.w;
+          L.props.h = a.h;
+          continue;
+        }
+        const k = mode === 'fit' ? Math.min(d.width / r, d.height) : Math.max(d.width / r, d.height);
+        L.props.w = num(k * r, 1);
+        L.props.h = num(k, 1);
+        this.setProp(L, 'x', d.width / 2);
+        this.setProp(L, 'y', d.height / 2);
+        this.setProp(L, 'scaleX', 1);
+        this.setProp(L, 'scaleY', 1);
+        this.setProp(L, 'rotation', 0);
+      }
+    });
+  };
+  /** Swap the picture of an image layer, keeping its width and the new picture's proportions. */
+  replaceImage = (L: Layer, a: Asset) => {
+    if (L.locked || L.type !== 'image') return;
+    this.act(() => {
+      L.props.asset = a.id;
+      L.props.h = num((L.props.w * a.h) / a.w, 1);
+    });
+    this.toast(`Picture replaced with ${a.name}`);
+  };
+  /** Remove all effects (and their keyframes) from the selected layers. */
+  resetEffects = () => {
+    this.act(() => {
+      for (const L of this.selLayers()) {
+        if (L.locked) continue;
+        for (const k of EFFECT_KEYS) {
+          for (const kf of L.tracks[k] ?? []) this.ui.selKeys.delete(kf.id);
+          delete L.tracks[k];
+          L.props[k] = k === 'blur' || k === 'hue' ? 0 : 1;
+        }
+      }
+    });
   };
 
   /* ---------- whole document ---------- */

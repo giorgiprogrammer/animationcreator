@@ -44,7 +44,8 @@ export function pathD(pts: Pt2[], closed: boolean, smooth: boolean) {
 export function geom(L: Layer): { path: Path2D; b: Bounds } {
   const P = L.props;
   switch (L.type) {
-    case 'rect': {
+    case 'rect':
+    case 'image': {
       const path = new Path2D(), r = clamp(P.radius || 0, 0, Math.min(P.w, P.h) / 2);
       rrect(path, -P.w / 2, -P.h / 2, P.w, P.h, r);
       return { path, b: { x: -P.w / 2, y: -P.h / 2, w: P.w, h: P.h } };

@@ -1,3 +1,4 @@
+import { imagesReady } from './assets';
 import { renderScene } from './render';
 import type { Doc } from './types';
 
@@ -10,6 +11,7 @@ export const canRecord = () =>
  */
 export async function recordWebM(doc: Doc, canvas: HTMLCanvasElement, onProgress: (p: number) => void, signal: AbortSignal) {
   const ctx = canvas.getContext('2d')!;
+  await imagesReady(doc);
   renderScene(ctx, doc, 0);
   const mime = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
   const stream = canvas.captureStream(doc.fps);

@@ -22,7 +22,14 @@ export const PROPS: PropDef[] = [
   { k: 'scaleY', label: 'Scale Y', step: 1, mult: 100, dec: 1, unit: '%' },
   { k: 'opacity', label: 'Opacity', step: 1, mult: 100, dec: 0, unit: '%', min: 0, max: 1 },
   { k: 'fill', label: 'Fill', step: 1, dec: 0, color: true },
+  { k: 'blur', label: 'Blur', step: 0.5, dec: 1, unit: 'px', min: 0, max: 200 },
+  { k: 'brightness', label: 'Brightness', step: 1, mult: 100, dec: 0, unit: '%', min: 0, max: 5 },
+  { k: 'contrast', label: 'Contrast', step: 1, mult: 100, dec: 0, unit: '%', min: 0, max: 5 },
+  { k: 'saturate', label: 'Saturation', step: 1, mult: 100, dec: 0, unit: '%', min: 0, max: 5 },
+  { k: 'hue', label: 'Hue', step: 1, dec: 0, unit: '°' },
 ];
+
+export const EFFECT_KEYS = ['blur', 'brightness', 'contrast', 'saturate', 'hue'] as const;
 
 export const PMAP = Object.fromEntries(PROPS.map((p) => [p.k, p])) as Record<AnimKey, PropDef>;
 
@@ -66,7 +73,23 @@ export const stateAt = (L: Layer, t: number): LayerState => ({
   scaleY: numAt(L, 'scaleY', t),
   opacity: numAt(L, 'opacity', t),
   fill: String(valueAt(L, 'fill', t)),
+  blur: numAt(L, 'blur', t),
+  brightness: numAt(L, 'brightness', t),
+  contrast: numAt(L, 'contrast', t),
+  saturate: numAt(L, 'saturate', t),
+  hue: numAt(L, 'hue', t),
 });
+
+/** CSS / canvas filter for the effect values; `blurK` converts blur from layer units to the target's pixels. */
+export function filterCss(S: LayerState, blurK = 1) {
+  const f: string[] = [];
+  if (S.blur > 0.01) f.push(`blur(${num(S.blur * blurK, 2)}px)`);
+  if (Math.abs(S.brightness - 1) > 1e-4) f.push(`brightness(${num(Math.max(0, S.brightness), 4)})`);
+  if (Math.abs(S.contrast - 1) > 1e-4) f.push(`contrast(${num(Math.max(0, S.contrast), 4)})`);
+  if (Math.abs(S.saturate - 1) > 1e-4) f.push(`saturate(${num(Math.max(0, S.saturate), 4)})`);
+  if (Math.abs(S.hue % 360) > 0.01) f.push(`hue-rotate(${num(S.hue, 2)}deg)`);
+  return f.length ? f.join(' ') : 'none';
+}
 
 export const animProps = (L: Layer) => PROPS.filter((p) => L.tracks[p.k]?.length).map((p) => p.k);
 export const hasAnim = (L: Layer) => PROPS.some((p) => L.tracks[p.k]?.length);

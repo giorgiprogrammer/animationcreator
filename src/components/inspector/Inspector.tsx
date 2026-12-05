@@ -1,9 +1,12 @@
-import { Copy, Diamond, PenTool, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Copy, Diamond, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { getAsset } from '../../core/assets';
 import { BZ_PRESETS, bzOf, EASE_LABEL } from '../../core/easing';
 import { FPS_OPTIONS, TYPE_NAME } from '../../core/model';
 import { hasAnim, PMAP, valueAt } from '../../core/props';
 import type { AnimKey, Ease, Fps, Layer } from '../../core/types';
 import { ed, type KeyEntry } from '../../state/editor';
+import { replaceImageFile } from '../../state/importFiles';
 import { useFrameTime, useVersion } from '../../state/hooks';
 import { TypeIcon } from '../icons';
 import { CurveEditor } from './CurveEditor';
@@ -50,6 +53,7 @@ function SceneInspector() {
             ['Del', 'Delete selected keys, else layers'],
             ['Ctrl Z / ⇧Z', 'Undo / redo'],
             ['Ctrl D', 'Duplicate layer'],
+            ['I · Ctrl V', 'Import / paste a picture (or drop it on the stage)'],
             ['F9', 'Ease in-out on selected keys'],
             ['Ctrl wheel', 'Zoom · wheel pans'],
             ['⇧1 ⇧0', 'Fit artboard / 100%'],
@@ -96,6 +100,8 @@ function ShapeFields({ L }: { L: Layer }) {
             options={[['Inter', 'Inter'], ['JetBrains Mono', 'JetBrains Mono'], ['Georgia', 'Georgia'], ['system-ui', 'System UI']]} />
         </>
       );
+    case 'image':
+      return <ImageFields L={L} />;
     case 'path': {
       const editing = ed.ui.editPath === L.id, i = ed.ui.editPt, pt = editing && i !== null ? P.pts[i] : undefined;
       return (
@@ -124,6 +130,61 @@ function ShapeFields({ L }: { L: Layer }) {
       );
     }
   }
+}
+
+function ImageFields({ L }: { L: Layer }) {
+  const P = L.props, dis = L.locked, a = getAsset(P.asset);
+  const [keep, setKeep] = useState(true);
+  const ratio = P.w / Math.max(1e-6, P.h);
+  const flip = `scale(${P.flipX ? -1 : 1}, ${P.flipY ? -1 : 1})`;
+  return (
+    <>
+      {a
+        ? <div className="imgprev"><img src={a.src} alt={a.name} style={{ transform: flip }} /></div>
+        : <p className="note warn">This picture's data is missing (the scene was opened without it). Use Replace to pick it again.</p>}
+      <div className="g2">
+        <NumField label="W" value={P.w} dec={1} min={1} disabled={dis}
+          onChange={(v) => { ed.setStatic('w', v); if (keep) ed.setStatic('h', v / ratio); }} />
+        <NumField label="H" value={P.h} dec={1} min={1} disabled={dis}
+          onChange={(v) => { ed.setStatic('h', v); if (keep) ed.setStatic('w', v * ratio); }} />
+      </div>
+      <Check label="Keep aspect ratio" checked={keep} onChange={setKeep} />
+      <NumField label="Corner radius" value={P.radius} dec={1} min={0} disabled={dis} onChange={(v) => ed.setStatic('radius', v)} />
+      <div className="btnrow" style={{ marginTop: 10 }}>
+        <button type="button" className={'btn' + (P.flipX ? ' on' : '')} disabled={dis} aria-pressed={P.flipX}
+          onClick={() => ed.act(() => ed.setStatic('flipX', !P.flipX))}><FlipHorizontal2 size={14} /> Flip H</button>
+        <button type="button" className={'btn' + (P.flipY ? ' on' : '')} disabled={dis} aria-pressed={P.flipY}
+          onClick={() => ed.act(() => ed.setStatic('flipY', !P.flipY))}><FlipVertical2 size={14} /> Flip V</button>
+      </div>
+      <div className="btnrow">
+        <button type="button" className="btn" disabled={dis || !a} onClick={() => ed.sizeImages('original')} title="Source pixel size">Original size</button>
+        <button type="button" className="btn" disabled={dis} onClick={() => ed.sizeImages('fit')} title="Whole picture inside the artboard, centred">Fit artboard</button>
+        <button type="button" className="btn" disabled={dis} onClick={() => ed.sizeImages('cover')} title="Cover the whole artboard, centred">Fill artboard</button>
+        <button type="button" className="btn" disabled={dis} onClick={() => void replaceImageFile(L)}><ImageUp size={14} /> Replace…</button>
+      </div>
+      <p className="note">
+        {a ? `${a.name} · source ${a.w}×${a.h}px. ` : ''}
+        Corner handles keep the proportions (Shift frees them). Animate it with Transform, Opacity and Effects below.
+      </p>
+    </>
+  );
+}
+
+function EffectsSection({ L, t }: { L: Layer; t: number }) {
+  return (
+    <section className="sec">
+      <h4>Effects</h4>
+      <div className="g2"><AnimField L={L} p="blur" t={t} /><AnimField L={L} p="hue" t={t} /></div>
+      <div className="g2"><AnimField L={L} p="brightness" t={t} /><AnimField L={L} p="contrast" t={t} /></div>
+      <div className="g2">
+        <AnimField L={L} p="saturate" t={t} />
+        <button type="button" className="btn" style={{ alignSelf: 'end' }} disabled={L.locked} onClick={ed.resetEffects}>
+          <RotateCcw size={14} /> Reset
+        </button>
+      </div>
+      <p className="note">Saturation 0% makes it black and white. Effects can be keyframed like any other property.</p>
+    </section>
+  );
 }
 
 function KeySection({ es }: { es: KeyEntry[] }) {
@@ -184,13 +245,14 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
       </section>
       <section className="sec">
         <h4>Appearance</h4>
-        <AnimField L={L} p="fill" t={t} />
+        {L.type !== 'image' && <AnimField L={L} p="fill" t={t} />}
         <div className="g2">
-          <ColorField label="Stroke" value={L.props.stroke} disabled={dis} onChange={(v) => ed.setStatic('stroke', v)} />
+          <ColorField label={L.type === 'image' ? 'Border' : 'Stroke'} value={L.props.stroke} disabled={dis} onChange={(v) => ed.setStatic('stroke', v)} />
           <NumField label="Width" value={L.props.strokeWidth} dec={1} min={0} max={200} disabled={dis} onChange={(v) => ed.setStatic('strokeWidth', v)} />
         </div>
       </section>
       <section className="sec"><h4>{TYPE_NAME[L.type]}</h4><ShapeFields L={L} /></section>
+      <EffectsSection L={L} t={t} />
       {es.length > 0 && <KeySection es={es} />}
       <section className="sec">
         <div className="btnrow">

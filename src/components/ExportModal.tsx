@@ -1,5 +1,6 @@
 import { Circle, Copy, Download, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { sceneData } from '../core/assets';
 import { buildSVG } from '../core/exportSvg';
 import { canRecord, recordWebM } from '../core/recordWebm';
 import { renderScene } from '../core/render';
@@ -109,7 +110,7 @@ export function ExportModal() {
         <div className="mbody">
           {tab === 'json' && (
             <CodePane desc={`Complete keyframe data for “${doc.name}”: ${doc.layers.length} layers, ${doc.duration}s at ${doc.fps} fps. Re-open it with File → Open JSON, or drive your own player with it.`}
-              code={JSON.stringify(doc, null, 2)} file={base + '.json'} mime="application/json" />
+              code={JSON.stringify(sceneData(doc), null, 2)} file={base + '.json'} mime="application/json" />
           )}
           {tab === 'svg' && svg && (
             <>

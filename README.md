@@ -16,6 +16,14 @@ npm run dev      # გახსენით http://localhost:5173
 | `npm run preview` | build-ის ლოკალური ნახვა |
 | `npm run typecheck` | მხოლოდ TypeScript-ის შემოწმება |
 
+## სურათები
+
+- იმპორტი: ღილაკი ხელსაწყოებში ან კლავიში **I**, File › Import image…, ფაილის გადმოთრევა სცენაზე ან **Ctrl+V**.
+- PNG, JPG, WebP, GIF (პირველი კადრი) და SVG. 2048px-ზე დიდი სურათი მცირდება.
+- სურათები ინახება IndexedDB-ში; Save JSON ფაილში ჩაშენებულია, ასე რომ ფაილი სრულად გადასატანია.
+- მანიპულაციები: გადატანა, ზომა (პროპორციით, Shift ათავისუფლებს), ბრუნვა, opacity, Flip H/V, კუთხეების მომრგვალება, ჩარჩო, Fit/Fill artboard, Original size, Replace.
+- Effects (ყველა ფენაზე, keyframe-ებით): Blur, Brightness, Contrast, Saturation, Hue.
+
 ## სტრუქტურა
 
 ```
@@ -29,9 +37,11 @@ src/
     render.ts        სცენის დახატვა canvas-ზე
     exportSvg.ts     SVG + CSS @keyframes ექსპორტი
     recordWebm.ts    WebM ჩაწერა MediaRecorder-ით
+    assets.ts        იმპორტირებული სურათები: IndexedDB, შეკუმშვა, JSON-ში ჩაშენება
   state/
     editor.ts        მთავარი store: სცენა, undo/redo, მონიშვნა, დაკვრა, ყველა ოპერაცია
     hooks.ts         React-ის hooks store-ზე მისაერთებლად
+    importFiles.ts   სურათების/სცენის იმპორტი (არჩევა, drop, paste)
   components/
     Toolbar.tsx, LayersPanel.tsx, ExportModal.tsx, Toast.tsx
     stage/           canvas, მაუსის ინტერაქცია, გრიდი/სახაზავები
