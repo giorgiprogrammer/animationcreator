@@ -1,10 +1,10 @@
-import { ChevronDown, ChevronRight, ChevronUp, Copy, Diamond, Eye, EyeOff, Group, Layers, Lock, LockOpen, Trash2, Ungroup } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Copy, Diamond, Eye, EyeOff, Group, Layers, Lock, LockOpen, Replace, Trash2, Ungroup } from 'lucide-react';
 import { useState } from 'react';
 import { hasAnim } from '../core/props';
-import { ancestors } from '../core/scene';
+import { ancestors, shownChild } from '../core/scene';
 import type { Layer } from '../core/types';
 import { ed } from '../state/editor';
-import { useVersion } from '../state/hooks';
+import { useFrameTime, useVersion } from '../state/hooks';
 import { TypeIcon } from './icons';
 
 function RenameInput({ L, done }: { L: Layer; done: () => void }) {
@@ -23,6 +23,7 @@ function RenameInput({ L, done }: { L: Layer; done: () => void }) {
 
 export function LayersPanel() {
   useVersion();
+  const t = useFrameTime();
   const { doc, ui } = ed;
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -36,8 +37,11 @@ export function LayersPanel() {
         {!doc.layers.length && <div className="empty">No layers yet. Pick a shape tool in the toolbar and drag on the stage.</div>}
         {doc.layers.filter((L) => !ed.isFolded(L)).map((L) => {
           const depth = ancestors(doc, L).length, group = L.type === 'group', folded = ui.folded.has(L.id);
+          // parts of a swap group: a dot marks the one shown at the playhead, click another to show it
+          const sg = L.parent ? ed.byId(L.parent) : undefined, swapG = sg?.props.swapMode ? sg : undefined;
+          const showing = swapG ? shownChild(doc, swapG, t) === L.id : false;
           const dz = drop?.id === L.id ? { before: 'db', after: 'da', inside: 'di' }[drop.where] : null;
-          const cls = ['li', ui.sel.includes(L.id) && 'sel', !ed.shown(L) && 'hid', dz].filter(Boolean).join(' ');
+          const cls = ['li', ui.sel.includes(L.id) && 'sel', !ed.shown(L) && 'hid', swapG && !showing && 'off', dz].filter(Boolean).join(' ');
           return (
             <div key={L.id} className={cls} draggable={renaming !== L.id} style={{ paddingLeft: 4 + depth * 14 }}
               onClick={(e) => { if ((e.target as HTMLElement).closest('button,input')) return; if (e.shiftKey || e.ctrlKey || e.metaKey) ed.toggleSel(L.id); else ed.setSel([L.id]); }}
@@ -58,6 +62,10 @@ export function LayersPanel() {
                     {folded ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                   </button>
                 : <span className="fold" />}
+              {swapG && (
+                <button className={'swapdot' + (showing ? ' on' : '')} onClick={() => ed.showSwap(swapG, L.id)}
+                  title={showing ? 'Shown at this frame' : 'Show this part at this frame'} aria-label={`Show ${L.name}`} aria-pressed={showing} />
+              )}
               <span className="lt"><TypeIcon type={L.type} size={14} /></span>
               {renaming === L.id
                 ? <RenameInput L={L} done={() => setRenaming(null)} />
@@ -79,7 +87,8 @@ export function LayersPanel() {
         <button className="ib" disabled={!has} onClick={() => ed.moveLayers(-1)} title="Bring forward (Ctrl+])" aria-label="Bring forward"><ChevronUp size={16} /></button>
         <button className="ib" disabled={!has} onClick={() => ed.moveLayers(1)} title="Send backward (Ctrl+[)" aria-label="Send backward"><ChevronDown size={16} /></button>
         <div className="grow" />
-        <button className="ib" disabled={!has} onClick={ed.groupSelection} title="Group (Ctrl+G)" aria-label="Group"><Group size={16} /></button>
+        <button className="ib" disabled={!has} onClick={() => ed.groupSelection()} title="Group (Ctrl+G)" aria-label="Group"><Group size={16} /></button>
+        <button className="ib" disabled={!has} onClick={ed.makeSwapGroup} title="Swap group: shows one part at a time (mouths, eyes, hands)" aria-label="Make swap group"><Replace size={16} /></button>
         <button className="ib" disabled={!hasGroup} onClick={ed.ungroupSelection} title="Ungroup (Ctrl+Shift+G)" aria-label="Ungroup"><Ungroup size={16} /></button>
         <button className="ib" disabled={!has} onClick={ed.duplicateLayers} title="Duplicate (Ctrl+D)" aria-label="Duplicate layer"><Copy size={16} /></button>
         <button className="ib" disabled={!has} onClick={ed.deleteLayers} title="Delete (Del)" aria-label="Delete layer"><Trash2 size={16} /></button>

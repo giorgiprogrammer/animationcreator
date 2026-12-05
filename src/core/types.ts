@@ -3,7 +3,9 @@ export type Ease = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'bezier' | 'h
 export type Bz = [number, number, number, number];
 export type AnimKey =
   | 'x' | 'y' | 'rotation' | 'scaleX' | 'scaleY' | 'opacity' | 'fill'
-  | 'blur' | 'brightness' | 'contrast' | 'saturate' | 'hue';
+  | 'blur' | 'brightness' | 'contrast' | 'saturate' | 'hue'
+  /** swap groups: id of the child shown (stepped, never blended) */
+  | 'swap';
 export type PropValue = number | string;
 export type Fps = 24 | 30 | 60;
 export type Pt2 = [number, number];
@@ -53,6 +55,10 @@ export interface LayerProps {
   cropY: number;
   cropW: number;
   cropH: number;
+  /** groups: show only one child at a time (mouth shapes, eye states, hand poses) */
+  swapMode: boolean;
+  /** swap groups: id of the child shown; '' = the top one */
+  swap: string;
   /** effects (any layer), animatable */
   blur: number;
   brightness: number;

@@ -28,7 +28,7 @@ export function characterDoc(): Doc {
   hero.tracks.x = [K(0, 420), K(2, 540), K(4, 420, 'linear')];
   hero.tracks.y = swing(300, 292, 0.5);
 
-  // front to back: right arm, head, body, left arm, legs
+  // display order is front to back: right arm, head, body, left arm, legs (inside the head: hair, eyes, mouth, face)
   const armR = add('group', 'Right arm', { x: 52, y: -62 }, hero);
   armR.tracks.rotation = [K(0, -20), K(0.6, -150), K(3.4, -150), K(4, -20, 'linear')];
   add('rect', 'Upper arm R', { x: 0, y: 0, w: 22, h: 70, ay: -35, radius: 11, fill: SHIRT }, armR);
@@ -39,14 +39,21 @@ export function characterDoc(): Doc {
 
   const head = add('group', 'Head', { x: 0, y: -78 }, hero);
   head.tracks.rotation = swing(-7, 7, 1);
-  add('ellipse', 'Face', { x: 0, y: -52, w: 104, h: 104, fill: SKIN }, head);
+  add('rect', 'Hair', { x: 0, y: -100, w: 96, h: 26, radius: 13, fill: '#3a2a20' }, head);
   const eyes = add('group', 'Eyes', { x: 0, y: -60 }, head);
   eyes.tracks.scaleY = [K(0, 1, 'linear'), K(1.8, 1, 'linear'), K(1.9, 0.1, 'linear'), K(2, 1, 'linear'), K(4, 1, 'linear')];
   add('ellipse', 'Eye L', { x: -19, y: 0, w: 12, h: 17, fill: DARK }, eyes);
   add('ellipse', 'Eye R', { x: 19, y: 0, w: 12, h: 17, fill: DARK }, eyes);
-  const mouth = add('ellipse', 'Mouth', { x: 0, y: -26, w: 26, h: 10, fill: '#c0504d' }, head);
-  mouth.tracks.scaleY = swing(1, 1.8, 0.5);
-  add('rect', 'Hair', { x: 0, y: -100, w: 96, h: 26, radius: 13, fill: '#3a2a20' }, head);
+  // swap group: one mouth shape at a time, switched by stepped keys (lip sync)
+  const mouth = add('group', 'Mouth', { x: 0, y: -26, swapMode: true }, head);
+  const smile = add('path', 'Smile', { x: 0, y: -2, pts: [[-14, -3], [0, 6], [14, -3]], smooth: true, stroke: '#8a3b3a', strokeWidth: 4 }, mouth);
+  const open = add('ellipse', 'Open', { x: 0, y: 1, w: 26, h: 17, fill: '#8a3b3a' }, mouth);
+  const oh = add('ellipse', 'Oh', { x: 0, y: 1, w: 14, h: 17, fill: '#8a3b3a' }, mouth);
+  const shut = add('rect', 'Closed', { x: 0, y: 0, w: 24, h: 5, radius: 2.5, fill: '#8a3b3a' }, mouth);
+  mouth.props.swap = smile.id;
+  const talk = [open, shut, oh, open, shut, open, oh, shut, open, oh, open, shut, oh, open, shut];
+  mouth.tracks.swap = [K(0, smile.id, 'hold'), ...talk.map((m, i) => K(+(0.7 + i * 0.16).toFixed(2), m.id, 'hold')), K(3.2, smile.id, 'hold')];
+  add('ellipse', 'Face', { x: 0, y: -52, w: 104, h: 104, fill: SKIN }, head);
 
   add('rect', 'Body', { x: 0, y: 0, w: 104, h: 150, radius: 30, fill: SHIRT }, hero);
 

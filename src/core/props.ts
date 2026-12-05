@@ -12,6 +12,8 @@ export interface PropDef {
   min?: number;
   max?: number;
   color?: boolean;
+  /** stepped value (no blending between keys) */
+  discrete?: boolean;
 }
 
 export const PROPS: PropDef[] = [
@@ -27,6 +29,7 @@ export const PROPS: PropDef[] = [
   { k: 'contrast', label: 'Contrast', step: 1, mult: 100, dec: 0, unit: '%', min: 0, max: 5 },
   { k: 'saturate', label: 'Saturation', step: 1, mult: 100, dec: 0, unit: '%', min: 0, max: 5 },
   { k: 'hue', label: 'Hue', step: 1, dec: 0, unit: '°' },
+  { k: 'swap', label: 'Show', step: 1, dec: 0, discrete: true },
 ];
 
 export const EFFECT_KEYS = ['blur', 'brightness', 'contrast', 'saturate', 'hue'] as const;
@@ -34,6 +37,7 @@ export const EFFECT_KEYS = ['blur', 'brightness', 'contrast', 'saturate', 'hue']
 export const PMAP = Object.fromEntries(PROPS.map((p) => [p.k, p])) as Record<AnimKey, PropDef>;
 
 export function lerpVal(p: AnimKey, a: PropValue, b: PropValue, u: number): PropValue {
+  if (PMAP[p].discrete) return a;
   if (PMAP[p].color) {
     const A = hex2rgb(String(a)), B = hex2rgb(String(b));
     return rgb2hex(A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u, A[2] + (B[2] - A[2]) * u);
@@ -41,8 +45,10 @@ export function lerpVal(p: AnimKey, a: PropValue, b: PropValue, u: number): Prop
   return (a as number) + ((b as number) - (a as number)) * u;
 }
 
-export const fmtVal = (p: AnimKey, v: PropValue) => {
+/** Display text for a value; `nameOf` turns a swap value (layer id) into the layer's name. */
+export const fmtVal = (p: AnimKey, v: PropValue, nameOf?: (id: string) => string | undefined) => {
   const P = PMAP[p];
+  if (P.discrete) return (nameOf && nameOf(String(v))) || (v ? String(v) : 'top layer');
   return P.color ? String(v) : num((v as number) * (P.mult ?? 1), P.dec) + (P.unit ?? '');
 };
 
@@ -58,12 +64,12 @@ export function valueAt(L: Layer, p: AnimKey, t: number): PropValue {
   if (t >= last.t) return last.v;
   let i = 0;
   while (i < tr.length - 2 && tr[i + 1].t <= t) i++;
-  const a = tr[i], b = tr[i + 1], f = easeFn(a);
+  const a = tr[i], b = tr[i + 1], f = PMAP[p].discrete ? null : easeFn(a);
   if (!f || b.t - a.t <= 0) return a.v;
   return lerpVal(p, a.v, b.v, f((t - a.t) / (b.t - a.t)));
 }
 
-export const numAt = (L: Layer, p: Exclude<AnimKey, 'fill'>, t: number) => valueAt(L, p, t) as number;
+export const numAt = (L: Layer, p: Exclude<AnimKey, 'fill' | 'swap'>, t: number) => valueAt(L, p, t) as number;
 
 export const stateAt = (L: Layer, t: number): LayerState => ({
   x: numAt(L, 'x', t),

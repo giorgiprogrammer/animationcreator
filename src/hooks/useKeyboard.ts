@@ -63,6 +63,7 @@ export function useKeyboard() {
         if (P?.type === 'image' && ed.ui.sel.length === 1) return ed.enterCrop(P);
         return;
       }
+      if ((e.key === '[' || e.key === ']') && ed.stepSwap(e.key === '[' ? -1 : 1)) { e.preventDefault(); return; }
       if (e.key === 'F9') { e.preventDefault(); ed.easeSelected('easeInOut'); return; }
       if (e.key === 'Home') { e.preventDefault(); ed.pauseIfPlaying(); ed.setTime(0); return; }
       if (e.key === 'End') { e.preventDefault(); ed.pauseIfPlaying(); ed.setTime(ed.doc.duration); return; }

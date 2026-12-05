@@ -1,6 +1,6 @@
 import { geom, type Bounds } from './geometry';
 import { apply, ID, localMat, mul, scaleOf, type Mat } from './mat';
-import { stateAt } from './props';
+import { stateAt, valueAt } from './props';
 import type { Doc, Layer, LayerState, Pt2 } from './types';
 import { clamp } from './util';
 
@@ -56,6 +56,31 @@ export function orderLayers(layers: Layer[]): Layer[] {
 
 export const kidsOf = (doc: Doc, id: string | null) => doc.layers.filter((l) => (l.parent ?? null) === id);
 
+/** Editor-only override: swap group id → child to show (the part being edited), never used by exports. */
+export type SwapOverride = ReadonlyMap<string, string>;
+
+/** The child a swap group shows at time `t` (null for a normal group or an empty one). */
+export function shownChild(doc: Doc, G: Layer, t: number, ov?: SwapOverride): string | null {
+  if (G.type !== 'group' || !G.props.swapMode) return null;
+  const kids = kidsOf(doc, G.id);
+  if (!kids.length) return null;
+  const o = ov?.get(G.id);
+  if (o && kids.some((k) => k.id === o)) return o;
+  const v = String(valueAt(G, 'swap', t));
+  return kids.some((k) => k.id === v) ? v : kids[0].id;
+}
+
+/** False when a swap group around `L` shows another part at time `t`. */
+export function swapShows(doc: Doc, L: Layer, t: number, ov?: SwapOverride) {
+  let C = L;
+  for (const G of ancestors(doc, L)) {
+    const s = shownChild(doc, G, t, ov);
+    if (s && s !== C.id) return false;
+    C = G;
+  }
+  return true;
+}
+
 /** All layers inside group `id`, in display order. */
 export function descendants(doc: Doc, id: string): Layer[] {
   const out: Layer[] = [], set = new Set([id]);
@@ -78,8 +103,9 @@ export function ancestors(doc: Doc, L: Layer): Layer[] {
 
 export const isInside = (doc: Doc, L: Layer, groupId: string) => ancestors(doc, L).some((g) => g.id === groupId);
 
-/** Visible only when it and every group around it are visible. */
-export const shownIn = (doc: Doc, L: Layer) => L.visible && ancestors(doc, L).every((g) => g.visible);
+/** Visible only when it and every group around it are visible (and, given a time, shown by its swap groups). */
+export const shownIn = (doc: Doc, L: Layer, t?: number, ov?: SwapOverride) =>
+  L.visible && ancestors(doc, L).every((g) => g.visible) && (t === undefined || swapShows(doc, L, t, ov));
 /** Locked when it or any group around it is locked. */
 export const lockedIn = (doc: Doc, L: Layer) => L.locked || ancestors(doc, L).some((g) => g.locked);
 
@@ -98,12 +124,13 @@ export const worldMat = (doc: Doc, L: Layer, t: number) => mul(parentMat(doc, L,
 const EMPTY: Bounds = { x: 0, y: 0, w: 0, h: 0 };
 
 /** Bounds in the layer's own space; a group spans its visible contents. */
-export function boundsOf(doc: Doc, L: Layer, t: number): Bounds {
+export function boundsOf(doc: Doc, L: Layer, t: number, ov?: SwapOverride): Bounds {
   if (L.type !== 'group') return geom(L).b;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const only = shownChild(doc, L, t, ov);
   for (const C of kidsOf(doc, L.id)) {
-    if (!C.visible) continue;
-    const b = boundsOf(doc, C, t);
+    if (!C.visible || (only && C.id !== only)) continue;
+    const b = boundsOf(doc, C, t, ov);
     if (C.type === 'group' && !b.w && !b.h) continue;
     const M = layerMat(C, t);
     for (const [x, y] of [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]]) {
@@ -115,8 +142,8 @@ export function boundsOf(doc: Doc, L: Layer, t: number): Bounds {
 }
 
 /** Corners of the layer's bounds on the artboard (tl, tr, br, bl). */
-export function cornersOf(doc: Doc, L: Layer, t: number): Pt2[] {
-  const b = boundsOf(doc, L, t), M = worldMat(doc, L, t);
+export function cornersOf(doc: Doc, L: Layer, t: number, ov?: SwapOverride): Pt2[] {
+  const b = boundsOf(doc, L, t, ov), M = worldMat(doc, L, t);
   return [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]].map(([x, y]) => apply(M, x, y));
 }
 
@@ -134,16 +161,18 @@ export interface Placed {
 }
 
 /** Evaluate the whole tree at time `t` (display order). */
-export function placeAll(doc: Doc, t: number): Map<string, Placed> {
-  const out = new Map<string, Placed>();
+export function placeAll(doc: Doc, t: number, ov?: SwapOverride): Map<string, Placed> {
+  const out = new Map<string, Placed>(), shows = new Map<string, string | null>();
   for (const L of doc.layers) {
     const par = L.parent ? out.get(L.parent) : undefined, S = stateAt(L, t);
+    if (L.type === 'group') shows.set(L.id, shownChild(doc, L, t, ov));
+    const pick = L.parent ? shows.get(L.parent) : null;
     const M = mul(par ? par.M : ID, localMat(S, L.props.ax, L.props.ay));
     out.set(L.id, {
       L, S, M,
       alpha: (par ? par.alpha : 1) * clamp(S.opacity, 0, 1),
       fx: [{ S, k: scaleOf(M) }, ...(par ? par.fx : [])],
-      visible: L.visible && (par ? par.visible : true),
+      visible: L.visible && (par ? par.visible : true) && (!pick || pick === L.id),
       locked: L.locked || (par ? par.locked : false),
       depth: par ? par.depth + 1 : 0,
     });

@@ -16,7 +16,7 @@ export function baseProps(type: LayerType): LayerProps {
     radius: 0, points: 5, inner: 0.45,
     text: 'Text', fontSize: 48, fontWeight: 700, fontFamily: 'Inter',
     pts: [], closed: false, smooth: false,
-    asset: '', flipX: false, flipY: false, cropX: 0, cropY: 0, cropW: 1, cropH: 1,
+    asset: '', flipX: false, flipY: false, swapMode: false, swap: '', cropX: 0, cropY: 0, cropW: 1, cropH: 1,
     blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0,
   };
   if (type === 'rect') b.radius = 12;
@@ -151,8 +151,8 @@ export function normalize(input: unknown): Doc {
           const kf: Keyframe = {
             id: fresh(k.id),
             t: Math.max(0, +(k.t as number)),
-            v: p.color ? (isHex(k.v) ? k.v.toLowerCase() : '#ffffff') : isFinite(+(k.v as number)) ? +(k.v as number) : 0,
-            ease: isEase(k.ease) ? k.ease : 'linear',
+            v: p.discrete ? String(k.v ?? '') : p.color ? (isHex(k.v) ? k.v.toLowerCase() : '#ffffff') : isFinite(+(k.v as number)) ? +(k.v as number) : 0,
+            ease: p.discrete ? 'hold' : isEase(k.ease) ? k.ease : 'linear',
           };
           if (Array.isArray(k.bz) && k.bz.length === 4 && k.bz.every((n) => isFinite(+n))) kf.bz = k.bz.map(Number) as Bz;
           return kf;
@@ -166,6 +166,11 @@ export function normalize(input: unknown): Doc {
   for (const [L, p] of parents) {
     const id = idMap.get(p);
     if (id && id !== L.id) L.parent = id;
+  }
+  for (const L of o.layers) {
+    const m = (v: string) => idMap.get(v) ?? v;
+    if (L.props.swap) L.props.swap = m(L.props.swap);
+    for (const k of L.tracks.swap ?? []) k.v = m(String(k.v));
   }
   o.layers = orderLayers(o.layers);
   return o;

@@ -1,7 +1,7 @@
 import { getAsset } from './assets';
 import { cropOf, pathD, starPts } from './geometry';
 import { filterCss, hasAnim, stateAt } from './props';
-import { treeOf } from './scene';
+import { shownChild, treeOf } from './scene';
 import type { Doc, Layer, LayerState } from './types';
 import { clamp, esc, hex2rgb, num } from './util';
 
@@ -93,7 +93,23 @@ export function buildSVG(doc: Doc): SvgExport {
       );
     } else css.push(rule + '\n}');
     if (!grp) return `${pad}<g id="${id}">${shapeSVG(L, id)}</g>`;
-    const inner = (kids.get(L.id) ?? []).filter((c) => c.visible).reverse().map((c) => emit(c, pad + '  '));
+    let parts = (kids.get(L.id) ?? []).filter((c) => c.visible);
+    const swapKeys = L.props.swapMode ? L.tracks.swap : undefined;
+    if (L.props.swapMode && !swapKeys?.length) {
+      // a still swap group: only the part it shows
+      const s = shownChild(doc, L, 0);
+      parts = parts.filter((c) => c.id === s);
+    }
+    const inner = parts.reverse().map((c) => {
+      const m = emit(c, pad + '  ');
+      if (!swapKeys?.length) return m;
+      // an animated swap group: each part switches its visibility on the swap keys (stepped)
+      const vid = `${id}-v-${c.id.replace(/[^a-z0-9_-]/gi, '')}`, vis = (t: number) => (shownChild(doc, L, t) === c.id ? 'visible' : 'hidden');
+      const times = [...new Set([0, ...swapKeys.map((k) => clamp(k.t, 0, D))])].sort((a, b) => a - b);
+      css.push(`#${vid} {\n  visibility: ${vis(0)};\n  animation: ${vid}-anim ${num(D, 3)}s step-end ${doc.loop ? 'infinite' : '1 both'};\n}`);
+      css.push(`@keyframes ${vid}-anim {\n` + [...times.map((t) => `  ${num((t / D) * 100, 3)}% { visibility: ${vis(t)}; }`), `  100% { visibility: ${vis(D)}; }`].join('\n') + '\n}');
+      return `${pad}  <g id="${vid}">\n${m}\n${pad}  </g>`;
+    });
     return `${pad}<g id="${id}">${inner.length ? '\n' + inner.join('\n') + '\n' + pad : ''}</g>`;
   };
   const marks = (kids.get(null) ?? []).filter((l) => l.visible).reverse().map((l) => emit(l, '  '));

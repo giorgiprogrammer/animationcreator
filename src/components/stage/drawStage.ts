@@ -11,7 +11,7 @@ import { ed, RULER } from '../../state/editor';
 const ACC = '#5b8cff';
 
 /** Corners of a layer's bounds (a group spans its contents) on screen: tl, tr, br, bl. */
-export const screenCorners = (L: Layer, t = ed.curT()): Pt[] => cornersOf(ed.doc, L, t).map((p) => ed.toScreen(p[0], p[1]));
+export const screenCorners = (L: Layer, t = ed.curT()): Pt[] => cornersOf(ed.doc, L, t, ed.swapPreview()).map((p) => ed.toScreen(p[0], p[1]));
 
 /** A local point of layer space `M` on screen. */
 export const toScreenM = (M: Mat, x: number, y: number): Pt => {
@@ -40,7 +40,7 @@ export function cropHandles(L: Layer, M: Mat): Pt[] {
 
 function drawCrop(c: CanvasRenderingContext2D, L: Layer, t: number) {
   const { ui, view } = ed, P = L.props, img = imageFor(P.asset), pic = pictureRect(P), k = view.dpr * ui.zoom;
-  const placed = placeAll(ed.doc, t).get(L.id)!, M = placed.M;
+  const placed = placeAll(ed.doc, t, ed.swapPreview()).get(L.id)!, M = placed.M;
   // the whole picture, dimmed, with the cropped part drawn normally on top
   c.save();
   c.setTransform(k, 0, 0, k, view.dpr * ui.panX, view.dpr * ui.panY);
@@ -349,7 +349,7 @@ export function drawStage(c: CanvasRenderingContext2D) {
   c.fillRect(0, 0, doc.width, doc.height);
   c.restore();
   if (ui.grid) drawGrid(c);
-  drawLayers(c, doc, t);
+  drawLayers(c, doc, t, ed.swapPreview());
   c.restore();
   const a = ed.toScreen(0, 0), z = ui.zoom;
   c.save();

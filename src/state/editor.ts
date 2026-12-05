@@ -3,8 +3,8 @@ import { onAssetChange, getAsset } from '../core/assets';
 import { characterDoc } from '../core/demoCharacter';
 import { cropOf, pictureRect, type Bounds } from '../core/geometry';
 import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, type Mat } from '../core/mat';
-import { ancestors, boundsOf, descendants, flatten, kidsOf, lockedIn, orderLayers, parentMat, shownIn, treeOf, worldMat } from '../core/scene';
-import { animProps, EFFECT_KEYS, keyAt, numAt, stateAt, valueAt } from '../core/props';
+import { ancestors, boundsOf, descendants, flatten, kidsOf, lockedIn, orderLayers, parentMat, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
+import { animProps, EFFECT_KEYS, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
 import type { AnimKey, Asset, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
@@ -213,11 +213,26 @@ class Editor {
     this.setSel([s]);
     return true;
   };
-  shown = (L: Layer) => shownIn(this.doc, L);
+  shown = (L: Layer, t = this.curT()) => shownIn(this.doc, L, t, this.swapPreview());
   isLocked = (L: Layer) => lockedIn(this.doc, L);
   worldMat = (L: Layer, t = this.curT()) => worldMat(this.doc, L, t);
   parentMat = (L: Layer, t = this.curT()) => parentMat(this.doc, L, t);
-  bounds = (L: Layer, t = this.curT()) => boundsOf(this.doc, L, t);
+  bounds = (L: Layer, t = this.curT()) => boundsOf(this.doc, L, t, this.swapPreview());
+  /**
+   * Swap groups on the stage show the part that is selected (so a hidden mouth shape can be edited);
+   * exports and playback values are not affected.
+   */
+  swapPreview = () => {
+    const m = new Map<string, string>();
+    for (const L of this.selLayers()) {
+      let C = L;
+      for (const G of ancestors(this.doc, L)) {
+        if (G.props.swapMode && !m.has(G.id)) m.set(G.id, C.id);
+        C = G;
+      }
+    }
+    return m;
+  };
   toggleSel = (id: string) => this.setSel(this.ui.sel.includes(id) ? this.ui.sel.filter((i) => i !== id) : [...this.ui.sel, id]);
   /** Select keyframes `ids` of layer `lid` (timeline click). */
   selectKeys = (lid: string, ids: string[], additive: boolean) => {
@@ -309,7 +324,7 @@ class Editor {
     if (ex) { ex.v = v; return ex; }
     let prev: Keyframe | null = null;
     for (const k of tr) if (k.t < t) prev = k;
-    const k = K(t, v, prev ? prev.ease : 'easeInOut', prev?.bz ? [...prev.bz] : undefined);
+    const k = PMAP[p].discrete ? K(t, v, 'hold') : K(t, v, prev ? prev.ease : 'easeInOut', prev?.bz ? [...prev.bz] : undefined);
     tr.push(k);
     tr.sort((a, b) => a.t - b.t);
     return k;
@@ -581,9 +596,9 @@ class Editor {
     else delete L.parent;
   }
   /** Ctrl+G: wrap the selection in a new group, placed where the top-most selected layer was. */
-  groupSelection = () => {
+  groupSelection = (swap = false) => {
     const ls = this.topSelected();
-    if (!ls.length) return this.toast('Select the layers to group');
+    if (!ls.length) return this.toast(swap ? 'Select the alternatives (e.g. mouth shapes) for the swap group' : 'Select the layers to group');
     const t = this.curT(), parent = ls[0].parent ?? null, PM = ls[0].parent ? parentMat(this.doc, ls[0], t) : ID;
     const PMinv = inv(PM) ?? ID;
     // centre of everything selected, in the new group's parent space
@@ -595,7 +610,8 @@ class Editor {
         x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]);
       }
     }
-    const G = mkLayer('group', { x: num((x0 + x1) / 2, 2), y: num((y0 + y1) / 2, 2), fill: '#99a0ab' }, this.newName('group'));
+    const G = mkLayer('group', { x: num((x0 + x1) / 2, 2), y: num((y0 + y1) / 2, 2), fill: '#99a0ab', swapMode: swap, swap: swap ? ls[0].id : '' },
+      swap ? this.uniqueName('Swap') : this.newName('group'));
     if (parent) G.parent = parent;
     this.act(() => {
       this.doc.layers.splice(this.doc.layers.indexOf(ls[0]), 0, G);
@@ -604,7 +620,42 @@ class Editor {
     });
     this.ui.expanded.add(G.id);
     this.setSel([G.id]);
-    this.toast(`Grouped ${ls.length} layer${ls.length > 1 ? 's' : ''} · double-click the group on stage to edit inside it`);
+    this.toast(swap
+      ? `Swap group with ${ls.length} part${ls.length > 1 ? 's' : ''} · pick the part to show in the inspector, ◆ keys it, [ and ] step through them`
+      : `Grouped ${ls.length} layer${ls.length > 1 ? 's' : ''} · double-click the group on stage to edit inside it`);
+  };
+
+  /* ---------- swap groups ---------- */
+  /** Make a swap group: from a selected group, or by grouping the selected alternatives. */
+  makeSwapGroup = () => {
+    const ls = this.selLayers();
+    if (ls.length === 1 && ls[0].type === 'group') return this.setSwapMode(ls[0], true);
+    this.groupSelection(true);
+  };
+  setSwapMode = (G: Layer, on: boolean) => {
+    if (G.type !== 'group' || this.isLocked(G)) return;
+    this.act(() => {
+      G.props.swapMode = on;
+      if (on && !G.props.swap) G.props.swap = kidsOf(this.doc, G.id)[0]?.id ?? '';
+    });
+    if (on) this.toast('Swap group: it shows one part at a time · pick which in the inspector');
+  };
+  /** Show child `id` of swap group `G` (writes a key when the group's Show is animated or auto-key is on). */
+  showSwap = (G: Layer, id: string) => {
+    if (!G.props.swapMode || this.isLocked(G)) return;
+    this.act(() => this.setProp(G, 'swap', id));
+  };
+  /** Step the shown part of the selected swap group ([ / ]). */
+  stepSwap = (dir: -1 | 1) => {
+    const G = this.primary();
+    if (!G?.props.swapMode) return false;
+    const kids = kidsOf(this.doc, G.id);
+    if (!kids.length) return true;
+    const cur = shownChild(this.doc, G, this.curT()), i = Math.max(0, kids.findIndex((k) => k.id === cur));
+    const next = kids[(i + dir + kids.length) % kids.length];
+    this.showSwap(G, next.id);
+    this.toast(`Showing ${next.name}`);
+    return true;
   };
   /** Ctrl+Shift+G: dissolve the selected groups, keeping their contents where they are. */
   ungroupSelection = () => {

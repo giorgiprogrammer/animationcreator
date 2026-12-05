@@ -41,7 +41,7 @@ export const space = { held: false, used: false };
 
 /** The top-most drawn (non-group) layer under artboard point (wx, wy). */
 function hitLeaf(wx: number, wy: number): Layer | null {
-  const pl = placeAll(ed.doc, ed.curT());
+  const pl = placeAll(ed.doc, ed.curT(), ed.swapPreview());
   for (const L of ed.doc.layers) {
     if (L.type === 'group') continue;
     const p = pl.get(L.id)!, Mi = p.visible && !p.locked ? inv(p.M) : null;

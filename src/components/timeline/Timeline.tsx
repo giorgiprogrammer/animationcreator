@@ -48,9 +48,11 @@ function drawRuler(c: HTMLCanvasElement, box: HTMLElement) {
 }
 
 /** Value readout in a property row label. */
+const nameOf = (id: string) => ed.byId(id)?.name;
+
 function PropValue({ L, p }: { L: Layer; p: AnimKey }) {
   const t = useFrameTime();
-  return <span className="tv">{fmtVal(p, valueAt(L, p, t))}</span>;
+  return <span className="tv" title={fmtVal(p, valueAt(L, p, t), nameOf)}>{fmtVal(p, valueAt(L, p, t), nameOf)}</span>;
 }
 
 function Playhead({ main, rulerIn }: { main: React.RefObject<HTMLDivElement | null>; rulerIn: React.RefObject<HTMLDivElement | null> }) {
@@ -237,7 +239,7 @@ export function Timeline() {
                         })}
                         {tr.map((k) => (
                           <i key={k.id} className={`kd e-${k.ease}` + (ui.selKeys.has(k.id) ? ' on' : '')} data-k={k.id} style={{ left: pct(k.t) }}
-                            title={`${PMAP[p].label} · frame ${num(k.t * doc.fps, 1)} · ${fmtVal(p, k.v)} · ${EASE_LABEL[k.ease]}`} />
+                            title={`${PMAP[p].label} · frame ${num(k.t * doc.fps, 1)} · ${fmtVal(p, k.v, nameOf)} · ${EASE_LABEL[k.ease]}`} />
                         ))}
                       </div></div>
                     </div>

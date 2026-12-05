@@ -1,7 +1,7 @@
 import { imageFor } from './assets';
 import { cropOf, fontOf, geom } from './geometry';
 import { filterCss } from './props';
-import { placeAll, type Placed } from './scene';
+import { placeAll, type Placed, type SwapOverride } from './scene';
 import type { Doc, Layer, LayerState } from './types';
 
 /** Draw one placed layer with its world transform, inherited opacity and effects. */
@@ -19,8 +19,8 @@ export function drawPlaced(c: CanvasRenderingContext2D, p: Placed) {
 }
 
 /** Draw every visible layer, bottom first, in the current (artboard) coordinate system. */
-export function drawLayers(c: CanvasRenderingContext2D, doc: Doc, t: number) {
-  const pl = placeAll(doc, t);
+export function drawLayers(c: CanvasRenderingContext2D, doc: Doc, t: number, ov?: SwapOverride) {
+  const pl = placeAll(doc, t, ov);
   for (let i = doc.layers.length - 1; i >= 0; i--) {
     const p = pl.get(doc.layers[i].id)!;
     if (p.visible) drawPlaced(c, p);

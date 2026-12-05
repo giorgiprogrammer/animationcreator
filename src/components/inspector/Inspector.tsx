@@ -1,8 +1,8 @@
-import { Copy, Crop, Crosshair, Diamond, Group, Ungroup, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Replace, Ungroup, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { cropOf } from '../../core/geometry';
-import { kidsOf } from '../../core/scene';
+import { kidsOf, shownChild } from '../../core/scene';
 import { BZ_PRESETS, bzOf, EASE_LABEL } from '../../core/easing';
 import { FPS_OPTIONS, TYPE_NAME } from '../../core/model';
 import { hasAnim, PMAP, valueAt } from '../../core/props';
@@ -56,6 +56,7 @@ function SceneInspector() {
             ['Ctrl Z / ⇧Z', 'Undo / redo'],
             ['Ctrl D', 'Duplicate layer'],
             ['Ctrl G / ⇧G', 'Group / ungroup'],
+            ['[ ]', 'Previous / next part of a swap group'],
             ['Dbl-click · Esc', 'Step into a group · back out'],
             ['Ctrl click', 'Pick a layer inside a group directly'],
             ['I · Ctrl V', 'Import / paste a picture (or drop it on the stage)'],
@@ -82,7 +83,9 @@ function ShapeFields({ L }: { L: Layer }) {
       const n = kidsOf(ed.doc, L.id).length;
       return (
         <>
-          <p className="note" style={{ marginTop: 0 }}>
+          <Check label="Swap group: show one part at a time" checked={P.swapMode} disabled={dis} onChange={(v) => ed.setSwapMode(L, v)} />
+          {P.swapMode && <SwapPicker G={L} />}
+          <p className="note">
             {n} layer{n === 1 ? '' : 's'} inside. Moving, rotating, scaling or fading the group moves everything in it, and the parts keep
             their own animation. Double-click it on the stage to work inside it; Esc steps back out.
           </p>
@@ -252,6 +255,28 @@ function EffectsSection({ L, t }: { L: Layer; t: number }) {
   );
 }
 
+/** Which part a swap group shows at the playhead; ◆ keys it, so mouths and eyes can be timed frame by frame. */
+function SwapPicker({ G }: { G: Layer }) {
+  const t = useFrameTime(), kids = kidsOf(ed.doc, G.id), cur = shownChild(ed.doc, G, t), dis = ed.isLocked(G);
+  return (
+    <div className="swapbox">
+      <div className="swaphead">
+        <span className="cap">Show at this frame</span>
+        <button type="button" className="ib sm" disabled={dis} onClick={() => ed.stepSwap(-1)} title="Previous part ([)" aria-label="Previous part"><ChevronLeft size={14} /></button>
+        <button type="button" className="ib sm" disabled={dis} onClick={() => ed.stepSwap(1)} title="Next part (])" aria-label="Next part"><ChevronRight size={14} /></button>
+        <KeyButton L={G} p="swap" />
+      </div>
+      <div className="swaplist">
+        {kids.map((k) => (
+          <button key={k.id} type="button" className={'chip' + (k.id === cur ? ' on' : '')} disabled={dis} aria-pressed={k.id === cur}
+            onClick={() => ed.showSwap(G, k.id)}>{k.name}</button>
+        ))}
+        {!kids.length && <span className="note">Drag layers into this group in the Layers panel.</span>}
+      </div>
+    </div>
+  );
+}
+
 function KeySection({ es }: { es: KeyEntry[] }) {
   const e = es[0], P = PMAP[e.p], one = es.length === 1, dis = e.L.locked, bz = bzOf(e.k);
   return (
@@ -261,14 +286,19 @@ function KeySection({ es }: { es: KeyEntry[] }) {
         <>
           <div className="g2">
             <NumField label="Frame" value={Math.round(e.k.t * ed.doc.fps)} dec={0} min={0} int lazy disabled={dis} onChange={(v) => ed.setKeyFrame(v)} />
-            {!P.color && (
+            {!P.color && !P.discrete && (
               <NumField label="Value" value={e.k.v as number} mult={P.mult} dec={P.dec} unit={P.unit} min={P.min} max={P.max} disabled={dis}
                 onChange={(v) => ed.setKeyValue(v)} />
             )}
           </div>
           {P.color && <ColorField label="Value" value={String(e.k.v)} disabled={dis} onChange={(v) => ed.setKeyValue(v)} />}
+          {P.discrete && (
+            <SelectField<string> label="Shows" value={String(e.k.v)} disabled={dis} onChange={(v) => ed.setKeyValue(v)}
+              options={kidsOf(ed.doc, e.L.id).map((k): [string, string] => [k.id, k.name])} />
+          )}
         </>
       )}
+      {P.discrete ? <p className="note">Swap keys switch instantly and hold until the next key.</p> : <>
       <div className="row">
         <span className="lbl">Easing to next key</span>
         <div className="fld">
@@ -286,6 +316,7 @@ function KeySection({ es }: { es: KeyEntry[] }) {
       <div className="chips">
         {BZ_PRESETS.map(([n, b]) => <button key={n} type="button" className="chip" disabled={dis} onClick={() => ed.applyBzPreset(b)}>{n}</button>)}
       </div>
+      </>}
       <button type="button" className="btn danger full" disabled={dis} onClick={ed.deleteSelectedKeys}>
         <Trash2 size={14} /> Delete keyframe{one ? '' : 's'}
       </button>
@@ -329,7 +360,8 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
         <div className="btnrow">
           <button type="button" className="btn" disabled={dis} onClick={ed.keySelected}><Diamond size={14} /> Key now</button>
           <button type="button" className="btn" onClick={ed.duplicateLayers}><Copy size={14} /> Duplicate</button>
-          <button type="button" className="btn" onClick={ed.groupSelection} title="Ctrl+G"><Group size={14} /> Group</button>
+          <button type="button" className="btn" onClick={() => ed.groupSelection()} title="Ctrl+G"><Group size={14} /> Group</button>
+          {n > 1 && <button type="button" className="btn" onClick={ed.makeSwapGroup} title="Show one of these at a time"><Replace size={14} /> Swap group</button>}
           <button type="button" className="btn" disabled={dis || !hasAnim(L)} onClick={ed.clearAnim}>Clear animation</button>
           <button type="button" className="btn danger" onClick={ed.deleteLayers}><Trash2 size={14} /> Delete</button>
         </div>
