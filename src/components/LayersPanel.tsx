@@ -1,6 +1,7 @@
-import { ChevronDown, ChevronUp, Copy, Diamond, Eye, EyeOff, Layers, Lock, LockOpen, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Copy, Diamond, Eye, EyeOff, Group, Layers, Lock, LockOpen, Trash2, Ungroup } from 'lucide-react';
 import { useState } from 'react';
 import { hasAnim } from '../core/props';
+import { ancestors } from '../core/scene';
 import type { Layer } from '../core/types';
 import { ed } from '../state/editor';
 import { useVersion } from '../state/hooks';
@@ -25,30 +26,38 @@ export function LayersPanel() {
   const { doc, ui } = ed;
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
-  const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
-  const has = ui.sel.length > 0;
+  const [drop, setDrop] = useState<{ id: string; where: 'before' | 'after' | 'inside' } | null>(null);
+  const has = ui.sel.length > 0, hasGroup = ed.selLayers().some((l) => l.type === 'group');
 
   return (
     <aside id="layers" className="panel" aria-label="Layers">
       <div className="ph"><Layers size={15} /> Layers <span className="badge">{doc.layers.length}</span></div>
       <div className="scroll-y">
         {!doc.layers.length && <div className="empty">No layers yet. Pick a shape tool in the toolbar and drag on the stage.</div>}
-        {doc.layers.map((L) => {
-          const cls = ['li', ui.sel.includes(L.id) && 'sel', !L.visible && 'hid', drop?.id === L.id && (drop.after ? 'da' : 'db')].filter(Boolean).join(' ');
+        {doc.layers.filter((L) => !ed.isFolded(L)).map((L) => {
+          const depth = ancestors(doc, L).length, group = L.type === 'group', folded = ui.folded.has(L.id);
+          const dz = drop?.id === L.id ? { before: 'db', after: 'da', inside: 'di' }[drop.where] : null;
+          const cls = ['li', ui.sel.includes(L.id) && 'sel', !ed.shown(L) && 'hid', dz].filter(Boolean).join(' ');
           return (
-            <div key={L.id} className={cls} draggable={renaming !== L.id}
+            <div key={L.id} className={cls} draggable={renaming !== L.id} style={{ paddingLeft: 4 + depth * 14 }}
               onClick={(e) => { if ((e.target as HTMLElement).closest('button,input')) return; if (e.shiftKey || e.ctrlKey || e.metaKey) ed.toggleSel(L.id); else ed.setSel([L.id]); }}
               onDragStart={(e) => { setDragId(L.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', L.id); }}
               onDragOver={(e) => {
                 if (!dragId) return;
                 e.preventDefault();
                 if (dragId === L.id) return setDrop(null);
-                const r = e.currentTarget.getBoundingClientRect();
-                const after = e.clientY > r.top + r.height / 2;
-                if (drop?.id !== L.id || drop.after !== after) setDrop({ id: L.id, after });
+                // groups take a drop in their middle third as "put inside"
+                const r = e.currentTarget.getBoundingClientRect(), f = (e.clientY - r.top) / r.height;
+                const where = group && f > 0.28 && f < 0.72 ? 'inside' : f >= 0.5 ? 'after' : 'before';
+                if (drop?.id !== L.id || drop.where !== where) setDrop({ id: L.id, where });
               }}
-              onDrop={(e) => { e.preventDefault(); if (dragId && drop) ed.moveLayerTo(dragId, drop.id, drop.after); setDragId(null); setDrop(null); }}
+              onDrop={(e) => { e.preventDefault(); if (dragId && drop) ed.moveLayerTo(dragId, drop.id, drop.where); setDragId(null); setDrop(null); }}
               onDragEnd={() => { setDragId(null); setDrop(null); }}>
+              {group
+                ? <button className="fold" onClick={() => ed.toggleFold(L.id)} aria-label={`${folded ? 'Expand' : 'Collapse'} ${L.name}`} aria-expanded={!folded}>
+                    {folded ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                  </button>
+                : <span className="fold" />}
               <span className="lt"><TypeIcon type={L.type} size={14} /></span>
               {renaming === L.id
                 ? <RenameInput L={L} done={() => setRenaming(null)} />
@@ -70,6 +79,8 @@ export function LayersPanel() {
         <button className="ib" disabled={!has} onClick={() => ed.moveLayers(-1)} title="Bring forward (Ctrl+])" aria-label="Bring forward"><ChevronUp size={16} /></button>
         <button className="ib" disabled={!has} onClick={() => ed.moveLayers(1)} title="Send backward (Ctrl+[)" aria-label="Send backward"><ChevronDown size={16} /></button>
         <div className="grow" />
+        <button className="ib" disabled={!has} onClick={ed.groupSelection} title="Group (Ctrl+G)" aria-label="Group"><Group size={16} /></button>
+        <button className="ib" disabled={!hasGroup} onClick={ed.ungroupSelection} title="Ungroup (Ctrl+Shift+G)" aria-label="Ungroup"><Ungroup size={16} /></button>
         <button className="ib" disabled={!has} onClick={ed.duplicateLayers} title="Duplicate (Ctrl+D)" aria-label="Duplicate layer"><Copy size={16} /></button>
         <button className="ib" disabled={!has} onClick={ed.deleteLayers} title="Delete (Del)" aria-label="Delete layer"><Trash2 size={16} /></button>
       </div>

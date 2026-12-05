@@ -1,8 +1,11 @@
 import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, PALETTE } from '../core/model';
 import { onAssetChange, getAsset } from '../core/assets';
-import { cropOf, pictureRect, toWorldPt, type Bounds } from '../core/geometry';
-import { animProps, EFFECT_KEYS, keyAt, stateAt, valueAt } from '../core/props';
-import type { AnimKey, Asset, LayerState, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
+import { characterDoc } from '../core/demoCharacter';
+import { cropOf, pictureRect, type Bounds } from '../core/geometry';
+import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, type Mat } from '../core/mat';
+import { ancestors, boundsOf, descendants, flatten, kidsOf, lockedIn, orderLayers, parentMat, shownIn, treeOf, worldMat } from '../core/scene';
+import { animProps, EFFECT_KEYS, keyAt, numAt, stateAt, valueAt } from '../core/props';
+import type { AnimKey, Asset, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
@@ -24,6 +27,8 @@ export interface UIState {
   sel: string[];
   selKeys: Set<string>;
   expanded: Set<string>;
+  /** groups shown collapsed in the Layers panel and timeline */
+  folded: Set<string>;
   pen: { pts: Pt2[] } | null;
   /** id of the path layer whose points are being edited */
   editPath: string | null;
@@ -32,7 +37,7 @@ export interface UIState {
   /** id of the image layer being cropped */
   crop: string | null;
   hover: Layer | null;
-  marquee: { a: Pt; b: Pt; base: string[] } | null;
+  marquee: { a: Pt; b: Pt; base: string[]; scope: string | null } | null;
   mouse: Pt | null;
   showLayers: boolean;
   showInsp: boolean;
@@ -86,7 +91,7 @@ class Editor {
     const narrow = window.innerWidth < 820;
     this.ui = {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
-      sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)),
+      sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
       pen: null, editPath: null, editPt: null, crop: null, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, toast: null,
     };
   }
@@ -190,6 +195,29 @@ class Editor {
     if (this.ui.crop && (this.ui.sel.length !== 1 || this.ui.sel[0] !== this.ui.crop)) this.ui.crop = null;
     this.changed();
   };
+  /** The group stage clicks pick inside: the parent of the current selection (null = top level). */
+  scope = () => this.primary()?.parent ?? null;
+  /** What a click on `leaf` selects: the item directly inside the current group, else its top-level group. */
+  pickTarget = (leaf: Layer) => {
+    const chain = [leaf, ...ancestors(this.doc, leaf)], scope = this.scope();
+    const i = scope ? chain.findIndex((l) => l.parent === scope) : -1;
+    return i >= 0 ? chain[i] : chain[chain.length - 1];
+  };
+  /** Ctrl+A: everything selectable at the current level. */
+  selectAll = () => this.setSel(kidsOf(this.doc, this.scope()).filter((l) => shownIn(this.doc, l) && !lockedIn(this.doc, l)).map((l) => l.id));
+  /** Leave the current group: select it (Esc). Returns false when already at the top level. */
+  exitScope = () => {
+    const s = this.scope();
+    if (!s) return false;
+    this.ui.selKeys.clear();
+    this.setSel([s]);
+    return true;
+  };
+  shown = (L: Layer) => shownIn(this.doc, L);
+  isLocked = (L: Layer) => lockedIn(this.doc, L);
+  worldMat = (L: Layer, t = this.curT()) => worldMat(this.doc, L, t);
+  parentMat = (L: Layer, t = this.curT()) => parentMat(this.doc, L, t);
+  bounds = (L: Layer, t = this.curT()) => boundsOf(this.doc, L, t);
   toggleSel = (id: string) => this.setSel(this.ui.sel.includes(id) ? this.ui.sel.filter((i) => i !== id) : [...this.ui.sel, id]);
   /** Select keyframes `ids` of layer `lid` (timeline click). */
   selectKeys = (lid: string, ids: string[], additive: boolean) => {
@@ -435,58 +463,208 @@ class Editor {
   deleteLayers = () => {
     const ids = new Set(this.ui.sel);
     if (!ids.size) return;
+    for (const id of [...ids]) for (const d of descendants(this.doc, id)) ids.add(d.id);
     this.act(() => { this.doc.layers = this.doc.layers.filter((l) => !ids.has(l.id)); });
     this.setSel([]);
     this.toast(`Deleted ${ids.size} layer${ids.size > 1 ? 's' : ''} · Ctrl+Z to undo`);
   };
+  /** Selected layers without the ones already inside another selected group, in display order. */
+  topSelected = () => {
+    const sel = new Set(this.ui.sel);
+    return this.doc.layers.filter((l) => sel.has(l.id) && !ancestors(this.doc, l).some((g) => sel.has(g.id)));
+  };
   duplicateLayers = () => {
-    const src = this.selLayers();
+    const src = this.topSelected();
     if (!src.length) return;
     const out: string[] = [];
     this.act(() => {
       for (const L of src) {
-        const C = JSON.parse(JSON.stringify(L)) as Layer;
-        C.id = uid();
+        const block = [L, ...descendants(this.doc, L.id)], ids = new Map(block.map((l) => [l.id, uid()]));
+        const copies = block.map((l) => {
+          const C = JSON.parse(JSON.stringify(l)) as Layer;
+          C.id = ids.get(l.id)!;
+          if (l !== L) C.parent = ids.get(l.parent!)!;
+          for (const p of Object.keys(C.tracks) as AnimKey[])
+            for (const k of C.tracks[p]!) {
+              k.id = uid();
+              if (l === L && (p === 'x' || p === 'y')) k.v = (k.v as number) + 20;
+            }
+          this.ui.expanded.add(C.id);
+          return C;
+        });
+        const C = copies[0];
         C.name = (L.name + ' copy').slice(0, 60);
         C.locked = false;
-        for (const p of Object.keys(C.tracks) as AnimKey[])
-          for (const k of C.tracks[p]!) {
-            k.id = uid();
-            if (p === 'x' || p === 'y') k.v = (k.v as number) + 20;
-          }
         C.props.x += 20;
         C.props.y += 20;
-        this.doc.layers.splice(this.doc.layers.indexOf(L), 0, C);
+        this.doc.layers.splice(this.doc.layers.indexOf(L), 0, ...copies);
         out.push(C.id);
-        this.ui.expanded.add(C.id);
       }
     });
     this.setSel(out);
   };
-  /** dir -1 brings the selection forward (towards index 0), +1 sends it back. */
+  /** dir -1 brings the selection forward (towards the top of its group), +1 sends it back. */
   moveLayers = (dir: -1 | 1) => {
-    if (!this.ui.sel.length) return;
+    const ls = this.topSelected();
+    if (!ls.length) return;
     this.act(() => {
-      const arr = this.doc.layers;
-      const idx = this.ui.sel.map((id) => arr.findIndex((l) => l.id === id)).filter((i) => i >= 0).sort((a, b) => (dir < 0 ? a - b : b - a));
-      for (const i of idx) {
-        const j = i + dir;
-        if (j < 0 || j >= arr.length || this.ui.sel.includes(arr[j].id)) continue;
-        [arr[i], arr[j]] = [arr[j], arr[i]];
+      const kids = treeOf(this.doc.layers);
+      for (const sibs of kids.values()) {
+        const idx = sibs.map((l, i) => (ls.includes(l) ? i : -1)).filter((i) => i >= 0).sort((a, b) => (dir < 0 ? a - b : b - a));
+        for (const i of idx) {
+          const j = i + dir;
+          if (j < 0 || j >= sibs.length || ls.includes(sibs[j])) continue;
+          [sibs[i], sibs[j]] = [sibs[j], sibs[i]];
+        }
+      }
+      this.doc.layers = flatten(kids);
+    });
+  };
+  /**
+   * Move layer `id` before / after `target`, or into group `target` (Layers panel drag).
+   * The layer keeps its place on stage when it changes group.
+   */
+  moveLayerTo = (id: string, target: string, where: 'before' | 'after' | 'inside') => {
+    const L = this.byId(id), T = this.byId(target);
+    if (!L || !T || L === T) return;
+    if (T.id === L.id || ancestors(this.doc, T).includes(L)) return this.toast('A group cannot go inside itself');
+    const into = where === 'inside' && T.type === 'group' ? T : null;
+    const newParent = into ? into.id : T.parent ?? null;
+    this.act(() => {
+      if ((L.parent ?? null) !== newParent) this.reparent(L, newParent);
+      const arr = this.doc.layers, block = [L, ...descendants(this.doc, L.id)];
+      const rest = arr.filter((l) => !block.includes(l));
+      let at = rest.indexOf(T);
+      if (where === 'inside' && into) at += 1;
+      else if (where === 'after') at += 1 + descendants({ ...this.doc, layers: rest }, T.id).length;
+      rest.splice(at, 0, ...block);
+      this.doc.layers = orderLayers(rest);
+    });
+    if (into) this.ui.folded.delete(into.id);
+  };
+
+  /* ---------- groups ---------- */
+  /**
+   * Change a layer's own transform so that it looks the same when `D` is applied in front of it
+   * (D = new parent space ← old parent space). Exact for moves and uniform scaling; animated
+   * position keys are converted key by key.
+   */
+  private rebase(L: Layer, D: Mat) {
+    if (isIdentity(D)) return;
+    const P = L.props, rot = (Math.atan2(D[1], D[0]) * 180) / Math.PI, sx = Math.hypot(D[0], D[1]), sy = det(D) / (sx || 1);
+    const tx = L.tracks.x, ty = L.tracks.y;
+    const nx = tx?.map((k) => apply(D, k.v as number, numAt(L, 'y', k.t))[0]);
+    const ny = ty?.map((k) => apply(D, numAt(L, 'x', k.t), k.v as number)[1]);
+    const ps = apply(D, P.x, P.y);
+    tx?.forEach((k, i) => { k.v = num(nx![i], 2); });
+    ty?.forEach((k, i) => { k.v = num(ny![i], 2); });
+    P.x = num(ps[0], 2);
+    P.y = num(ps[1], 2);
+    if (Math.abs(rot) > 1e-6) {
+      P.rotation = num(P.rotation + rot, 2);
+      for (const k of L.tracks.rotation ?? []) k.v = num((k.v as number) + rot, 2);
+    }
+    if (Math.abs(sx - 1) > 1e-9 || Math.abs(sy - 1) > 1e-9) {
+      P.scaleX = num(P.scaleX * sx, 4);
+      P.scaleY = num(P.scaleY * sy, 4);
+      for (const k of L.tracks.scaleX ?? []) k.v = num((k.v as number) * sx, 4);
+      for (const k of L.tracks.scaleY ?? []) k.v = num((k.v as number) * sy, 4);
+    }
+  }
+  /** Put `L` into group `parentId` (null = top level) without moving it on stage. Call inside begin()/end(). */
+  private reparent(L: Layer, parentId: string | null) {
+    const t = this.curT(), from = parentMat(this.doc, L, t);
+    const P = parentId ? this.byId(parentId) : undefined, to = P ? worldMat(this.doc, P, t) : ID;
+    const toInv = inv(to);
+    if (toInv) this.rebase(L, mul(toInv, from));
+    if (parentId) L.parent = parentId;
+    else delete L.parent;
+  }
+  /** Ctrl+G: wrap the selection in a new group, placed where the top-most selected layer was. */
+  groupSelection = () => {
+    const ls = this.topSelected();
+    if (!ls.length) return this.toast('Select the layers to group');
+    const t = this.curT(), parent = ls[0].parent ?? null, PM = ls[0].parent ? parentMat(this.doc, ls[0], t) : ID;
+    const PMinv = inv(PM) ?? ID;
+    // centre of everything selected, in the new group's parent space
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const L of ls) {
+      const b = boundsOf(this.doc, L, t), M = mul(PMinv, worldMat(this.doc, L, t));
+      for (const [x, y] of [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]]) {
+        const p = apply(M, x, y);
+        x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]);
+      }
+    }
+    const G = mkLayer('group', { x: num((x0 + x1) / 2, 2), y: num((y0 + y1) / 2, 2), fill: '#99a0ab' }, this.newName('group'));
+    if (parent) G.parent = parent;
+    this.act(() => {
+      this.doc.layers.splice(this.doc.layers.indexOf(ls[0]), 0, G);
+      for (const L of ls) this.reparent(L, G.id);
+      this.doc.layers = orderLayers(this.doc.layers);
+    });
+    this.ui.expanded.add(G.id);
+    this.setSel([G.id]);
+    this.toast(`Grouped ${ls.length} layer${ls.length > 1 ? 's' : ''} · double-click the group on stage to edit inside it`);
+  };
+  /** Ctrl+Shift+G: dissolve the selected groups, keeping their contents where they are. */
+  ungroupSelection = () => {
+    const gs = this.topSelected().filter((l) => l.type === 'group');
+    if (!gs.length) return this.toast('Select a group to ungroup');
+    const t = this.curT(), out: string[] = [];
+    let baked = false;
+    this.act(() => {
+      for (const G of gs) {
+        const S = stateAt(G, t), D = localMat(S, G.props.ax, G.props.ay), op = S.opacity;
+        if (Object.keys(G.tracks).length) baked = true;
+        for (const C of kidsOf(this.doc, G.id)) {
+          this.rebase(C, D);
+          if (G.parent) C.parent = G.parent;
+          else delete C.parent;
+          if (op < 1) {
+            C.props.opacity = num(C.props.opacity * op, 4);
+            for (const k of C.tracks.opacity ?? []) k.v = num((k.v as number) * op, 4);
+          }
+          out.push(C.id);
+        }
+        this.doc.layers.splice(this.doc.layers.indexOf(G), 1);
+      }
+      this.doc.layers = orderLayers(this.doc.layers);
+    });
+    this.setSel(out);
+    this.toast(baked ? 'Ungrouped · the group was animated: its transform at this frame was applied to the layers' : 'Ungrouped');
+  };
+  toggleFold = (id: string) => {
+    const f = this.ui.folded;
+    if (f.has(id)) f.delete(id); else f.add(id);
+    this.changed();
+  };
+  /** Layers hidden in the panels because a group around them is folded. */
+  isFolded = (L: Layer) => ancestors(this.doc, L).some((g) => this.ui.folded.has(g.id));
+
+  /* ---------- pivot ---------- */
+  /** Move the pivot of `L` to local point (ax, ay) without moving the layer on stage. Call inside begin()/end(). */
+  setPivot = (L: Layer, ax: number, ay: number) => {
+    if (this.isLocked(L)) return;
+    const P = L.props, M = localMat(stateAt(L, this.curT()), P.ax, P.ay);
+    const [dx, dy] = applyV(M, ax - P.ax, ay - P.ay);
+    P.ax = num(ax, 3);
+    P.ay = num(ay, 3);
+    P.x = num(P.x + dx, 3);
+    P.y = num(P.y + dy, 3);
+    for (const k of L.tracks.x ?? []) k.v = num((k.v as number) + dx, 3);
+    for (const k of L.tracks.y ?? []) k.v = num((k.v as number) + dy, 3);
+    this.changed();
+  };
+  /** Put the pivot of each selected layer in the middle of its bounds. */
+  centerPivots = () => {
+    this.act(() => {
+      for (const L of this.selLayers()) {
+        const b = boundsOf(this.doc, L, this.curT());
+        this.setPivot(L, b.x + b.w / 2, b.y + b.h / 2);
       }
     });
   };
-  moveLayerTo = (id: string, target: string, after: boolean) => {
-    if (id === target) return;
-    this.act(() => {
-      const arr = this.doc.layers, from = arr.findIndex((l) => l.id === id);
-      if (from < 0) return;
-      const [m] = arr.splice(from, 1);
-      const to = arr.findIndex((l) => l.id === target);
-      if (to < 0) { arr.splice(from, 0, m); return; }
-      arr.splice(after ? to + 1 : to, 0, m);
-    });
-  };
+
   toggleLayerFlag = (L: Layer, flag: 'visible' | 'locked') => this.act(() => { L[flag] = !L[flag]; });
   toggleExpanded = (id: string) => {
     const e = this.ui.expanded;
@@ -557,12 +735,12 @@ class Editor {
   /** The image layer in crop mode, if it is still there and editable. */
   cropLayer = () => {
     const id = this.ui.crop, L = id ? this.byId(id) : undefined;
-    return L && L.type === 'image' && !L.locked && L.visible ? L : null;
+    return L && L.type === 'image' && !this.isLocked(L) && this.shown(L) ? L : null;
   };
   enterCrop = (L: Layer | null = this.primary()) => {
     if (!L || L.type !== 'image') return this.toast('Select an image to crop it');
-    if (L.locked) return this.toast('Unlock the layer to crop it');
-    if (!L.visible) return this.toast('Show the layer to crop it');
+    if (this.isLocked(L)) return this.toast('Unlock the layer to crop it');
+    if (!this.shown(L)) return this.toast('Show the layer to crop it');
     this.pauseIfPlaying();
     if (this.ui.tool !== 'select') this.setTool('select');
     this.ui.sel = [L.id];
@@ -577,10 +755,11 @@ class Editor {
     this.changed();
   };
   /**
-   * Crop to the box (l,t)–(r,b) in the layer frame `S` (layer-local units), where the whole picture spans `pic`.
-   * The picture stays where it is on stage: size, crop and position change together. Call inside begin()/end().
+   * Crop to the box (l,t)–(r,b), in the layer's local units as they were when the gesture started (pivot `a0`,
+   * whole picture at `pic`). The picture stays where it is: the box becomes the new local origin and the pivot
+   * shifts with it, so position keyframes are untouched. Call inside begin()/end().
    */
-  setCropRect = (L: Layer, S: LayerState, pic: Bounds, l: number, t: number, r: number, b: number) => {
+  setCropRect = (L: Layer, a0: Pt, pic: Bounds, l: number, t: number, r: number, b: number) => {
     if (L.locked) return;
     const P = L.props, w = r - l, h = b - t;
     const dx = (l - pic.x) / pic.w, dy = (t - pic.y) / pic.h, dw = w / pic.w, dh = h / pic.h;
@@ -590,17 +769,16 @@ class Editor {
     P.cropY = num(P.flipY ? 1 - dy - dh : dy, 6);
     P.w = num(w, 2);
     P.h = num(h, 2);
-    const c = toWorldPt(S, (l + r) / 2, (t + b) / 2);
-    this.setProp(L, 'x', num(c[0], 2));
-    this.setProp(L, 'y', num(c[1], 2));
+    P.ax = num(a0.x - (l + r) / 2, 3);
+    P.ay = num(a0.y - (t + b) / 2, 3);
     this.changed();
   };
   /** Crop to a source rectangle given as fractions of the picture. Call inside begin()/end(). */
   cropTo = (L: Layer, src: Bounds) => {
-    const P = L.props, S = stateAt(L, this.curT()), pic = pictureRect(P);
+    const P = L.props, a0 = { x: P.ax, y: P.ay }, pic = pictureRect(P);
     const w = clamp(src.w, 0.001, 1), h = clamp(src.h, 0.001, 1), x = clamp(src.x, 0, 1 - w), y = clamp(src.y, 0, 1 - h);
     const dx = P.flipX ? 1 - x - w : x, dy = P.flipY ? 1 - y - h : y;
-    this.setCropRect(L, S, pic, pic.x + dx * pic.w, pic.y + dy * pic.h, pic.x + (dx + w) * pic.w, pic.y + (dy + h) * pic.h);
+    this.setCropRect(L, a0, pic, pic.x + dx * pic.w, pic.y + dy * pic.h, pic.x + (dx + w) * pic.w, pic.y + (dy + h) * pic.h);
   };
   /** Largest crop with on-screen aspect `ratio` (w / h), centred on the current crop and kept inside the picture. */
   cropAspect = (L: Layer, ratio: number) => {
@@ -608,7 +786,7 @@ class Editor {
     const rl = (ratio * Math.abs(S.scaleY || 1)) / Math.abs(S.scaleX || 1);
     const w = Math.min(pic.w, pic.h * rl), h = w / rl;
     const l = clamp(-w / 2, pic.x, pic.x + pic.w - w), t = clamp(-h / 2, pic.y, pic.y + pic.h - h);
-    this.act(() => this.setCropRect(L, S, pic, l, t, l + w, t + h));
+    this.act(() => this.setCropRect(L, { x: L.props.ax, y: L.props.ay }, pic, l, t, l + w, t + h));
   };
   resetCrop = (L: Layer) => this.act(() => this.cropTo(L, { x: 0, y: 0, w: 1, h: 1 }));
 
@@ -641,6 +819,7 @@ class Editor {
   };
   newScene = () => this.replaceDoc(blankDoc(), 'New blank scene · Ctrl+Z brings the old one back');
   loadDemo = () => this.replaceDoc(demoDoc(), 'Demo scene loaded');
+  loadCharacterDemo = () => this.replaceDoc(characterDoc(), 'Character demo: double-click the character to step into its groups');
 
   /* ---------- tools, pen ---------- */
   setTool = (t: Tool) => {
@@ -676,12 +855,12 @@ class Editor {
   /** The path layer in point-edit mode, if it still exists and is editable. */
   editPathLayer = () => {
     const id = this.ui.editPath, L = id ? this.byId(id) : undefined;
-    return L && L.type === 'path' && !L.locked && L.visible ? L : null;
+    return L && L.type === 'path' && !this.isLocked(L) && this.shown(L) ? L : null;
   };
   enterPathEdit = (L: Layer | null = this.primary()) => {
     if (!L || L.type !== 'path') return this.toast('Select a path to edit its points');
-    if (L.locked) return this.toast('Unlock the layer to edit its points');
-    if (!L.visible) return this.toast('Show the layer to edit its points');
+    if (this.isLocked(L)) return this.toast('Unlock the layer to edit its points');
+    if (!this.shown(L)) return this.toast('Show the layer to edit its points');
     if (this.ui.tool !== 'select') this.setTool('select');
     this.ui.sel = [L.id];
     this.ui.selKeys.clear();

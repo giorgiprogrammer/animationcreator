@@ -1,14 +1,26 @@
 import { imageFor } from '../../core/assets';
-import { cornersW, pictureRect, toWorldPt } from '../../core/geometry';
-import { numAt, stateAt } from '../../core/props';
-import { drawLayer } from '../../core/render';
-import type { Layer, LayerState, Pt } from '../../core/types';
+import { pictureRect } from '../../core/geometry';
+import { apply, type Mat } from '../../core/mat';
+import { numAt } from '../../core/props';
+import { drawLayers, drawPlaced } from '../../core/render';
+import { cornersOf, placeAll } from '../../core/scene';
+import type { Layer, Pt } from '../../core/types';
 import { clamp } from '../../core/util';
 import { ed, RULER } from '../../state/editor';
 
 const ACC = '#5b8cff';
 
-export const screenCorners = (L: Layer, S: LayerState): Pt[] => cornersW(L, S).map((p) => ed.toScreen(p[0], p[1]));
+/** Corners of a layer's bounds (a group spans its contents) on screen: tl, tr, br, bl. */
+export const screenCorners = (L: Layer, t = ed.curT()): Pt[] => cornersOf(ed.doc, L, t).map((p) => ed.toScreen(p[0], p[1]));
+
+/** A local point of layer space `M` on screen. */
+export const toScreenM = (M: Mat, x: number, y: number): Pt => {
+  const p = apply(M, x, y);
+  return ed.toScreen(p[0], p[1]);
+};
+
+/** The pivot of `L` on screen. */
+export const pivotScreen = (L: Layer, t = ed.curT()) => toScreenM(ed.worldMat(L, t), L.props.ax, L.props.ay);
 
 /** Rotation handle: sits 26px outside the middle of the top edge. */
 export function rotHandle(cs: Pt[]) {
@@ -21,23 +33,19 @@ export function rotHandle(cs: Pt[]) {
 }
 
 /** Crop handles in screen space: corners tl, tr, br, bl, then the middles of the top, right, bottom and left edges. */
-export function cropHandles(L: Layer, S: LayerState): Pt[] {
+export function cropHandles(L: Layer, M: Mat): Pt[] {
   const w = L.props.w / 2, h = L.props.h / 2;
-  return ([[-w, -h], [w, -h], [w, h], [-w, h], [0, -h], [w, 0], [0, h], [-w, 0]] as const).map(([x, y]) => {
-    const p = toWorldPt(S, x, y);
-    return ed.toScreen(p[0], p[1]);
-  });
+  return ([[-w, -h], [w, -h], [w, h], [-w, h], [0, -h], [w, 0], [0, h], [-w, 0]] as const).map(([x, y]) => toScreenM(M, x, y));
 }
 
-function drawCrop(c: CanvasRenderingContext2D, L: Layer, S: LayerState) {
+function drawCrop(c: CanvasRenderingContext2D, L: Layer, t: number) {
   const { ui, view } = ed, P = L.props, img = imageFor(P.asset), pic = pictureRect(P), k = view.dpr * ui.zoom;
+  const placed = placeAll(ed.doc, t).get(L.id)!, M = placed.M;
   // the whole picture, dimmed, with the cropped part drawn normally on top
   c.save();
   c.setTransform(k, 0, 0, k, view.dpr * ui.panX, view.dpr * ui.panY);
   c.save();
-  c.translate(S.x, S.y);
-  c.rotate((S.rotation * Math.PI) / 180);
-  c.scale(S.scaleX, S.scaleY);
+  c.transform(...M);
   if (img) {
     const fx = P.flipX ? -1 : 1, fy = P.flipY ? -1 : 1;
     c.globalAlpha = 0.35;
@@ -45,10 +53,10 @@ function drawCrop(c: CanvasRenderingContext2D, L: Layer, S: LayerState) {
     c.drawImage(img, fx < 0 ? -(pic.x + pic.w) : pic.x, fy < 0 ? -(pic.y + pic.h) : pic.y, pic.w, pic.h);
   }
   c.restore();
-  drawLayer(c, L, S);
+  drawPlaced(c, placed);
   c.restore();
   // frame, rule-of-thirds guides, handles
-  const hs = cropHandles(L, S), cs = hs.slice(0, 4);
+  const hs = cropHandles(L, M), cs = hs.slice(0, 4);
   c.save();
   c.strokeStyle = 'rgba(255,255,255,.35)';
   c.lineWidth = 1;
@@ -174,7 +182,7 @@ function drawRulers(c: CanvasRenderingContext2D) {
 function drawOverlay(c: CanvasRenderingContext2D, t: number) {
   const { doc, ui } = ed, L0 = ed.primary();
   // motion path of the primary layer
-  if (L0 && L0.visible && (L0.tracks.x || L0.tracks.y)) {
+  if (L0 && ed.shown(L0) && (L0.tracks.x || L0.tracks.y)) {
     const N = clamp(Math.round(doc.duration * doc.fps), 2, 600);
     c.save();
     c.setLineDash([3, 4]);
@@ -182,7 +190,7 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
     c.lineWidth = 1.5;
     c.beginPath();
     for (let i = 0; i <= N; i++) {
-      const tt = (i / N) * doc.duration, p = ed.toScreen(numAt(L0, 'x', tt), numAt(L0, 'y', tt));
+      const tt = (i / N) * doc.duration, p = toScreenM(ed.parentMat(L0, tt), numAt(L0, 'x', tt), numAt(L0, 'y', tt));
       if (i) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y);
     }
     c.stroke();
@@ -192,7 +200,7 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
     c.strokeStyle = '#0b0c0f';
     c.lineWidth = 1;
     for (const tt of times) {
-      const p = ed.toScreen(numAt(L0, 'x', tt), numAt(L0, 'y', tt));
+      const p = toScreenM(ed.parentMat(L0, tt), numAt(L0, 'x', tt), numAt(L0, 'y', tt));
       c.beginPath();
       c.moveTo(p.x, p.y - 4.5);
       c.lineTo(p.x + 4.5, p.y);
@@ -206,26 +214,37 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
   }
   // hover outline
   const hv = ui.hover;
-  if (hv && hv.visible && !ui.sel.includes(hv.id) && doc.layers.includes(hv)) {
+  if (hv && ed.shown(hv) && !ui.sel.includes(hv.id) && doc.layers.includes(hv)) {
     c.strokeStyle = 'rgba(91,140,255,.75)';
     c.lineWidth = 1;
-    poly(c, screenCorners(hv, stateAt(hv, t)));
+    poly(c, screenCorners(hv, t));
     c.stroke();
   }
+  // the group being edited: dashed outline
+  const scope = ed.scope() ? ed.byId(ed.scope()!) : undefined;
+  if (scope && ed.shown(scope)) {
+    c.save();
+    c.setLineDash([5, 4]);
+    c.strokeStyle = 'rgba(153,160,171,.7)';
+    c.lineWidth = 1;
+    poly(c, screenCorners(scope, t));
+    c.stroke();
+    c.restore();
+  }
   // selection boxes + transform handles
-  const sel = ed.selLayers().filter((l) => l.visible), EL = ed.editPathLayer(), CL = ed.cropLayer();
-  if (CL) drawCrop(c, CL, stateAt(CL, t));
+  const sel = ed.selLayers().filter((l) => ed.shown(l)), EL = ed.editPathLayer(), CL = ed.cropLayer();
+  if (CL) drawCrop(c, CL, t);
   for (const L of sel) {
     if (L === EL || L === CL) continue;
-    const S = stateAt(L, t), cs = screenCorners(L, S);
+    const cs = screenCorners(L, t), locked = ed.isLocked(L);
     c.save();
-    c.strokeStyle = L.locked ? '#7d838e' : ACC;
+    c.strokeStyle = locked ? '#7d838e' : ACC;
     c.lineWidth = 1.5;
-    if (L.locked) c.setLineDash([4, 3]);
+    if (locked) c.setLineDash([4, 3]);
     poly(c, cs);
     c.stroke();
     c.restore();
-    if (sel.length === 1 && !L.locked) {
+    if (sel.length === 1 && !locked) {
       const rh = rotHandle(cs);
       c.strokeStyle = ACC;
       c.lineWidth = 1;
@@ -243,19 +262,25 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
         c.fillRect(p.x - 4, p.y - 4, 8, 8);
         c.strokeRect(p.x - 4, p.y - 4, 8, 8);
       }
-      const ctr = ed.toScreen(S.x, S.y);
+      // pivot: rotation and scale turn around it; drag it to move it
+      const pv = pivotScreen(L, t);
       c.beginPath();
-      c.moveTo(ctr.x - 5, ctr.y);
-      c.lineTo(ctr.x + 5, ctr.y);
-      c.moveTo(ctr.x, ctr.y - 5);
-      c.lineTo(ctr.x, ctr.y + 5);
+      c.arc(pv.x, pv.y, 5.5, 0, Math.PI * 2);
+      c.fillStyle = 'rgba(11,12,15,.6)';
+      c.fill();
+      c.stroke();
+      c.beginPath();
+      c.moveTo(pv.x - 9, pv.y);
+      c.lineTo(pv.x + 9, pv.y);
+      c.moveTo(pv.x, pv.y - 9);
+      c.lineTo(pv.x, pv.y + 9);
       c.stroke();
     }
   }
   // path point editing: control polygon + draggable points
   if (EL) {
-    const S = stateAt(EL, t);
-    const pts = EL.props.pts.map((p) => { const w = toWorldPt(S, p[0], p[1]); return ed.toScreen(w[0], w[1]); });
+    const M = ed.worldMat(EL, t);
+    const pts = EL.props.pts.map((p) => toScreenM(M, p[0], p[1]));
     c.save();
     c.strokeStyle = 'rgba(91,140,255,.85)';
     c.lineWidth = 1;
@@ -324,10 +349,7 @@ export function drawStage(c: CanvasRenderingContext2D) {
   c.fillRect(0, 0, doc.width, doc.height);
   c.restore();
   if (ui.grid) drawGrid(c);
-  for (let i = doc.layers.length - 1; i >= 0; i--) {
-    const L = doc.layers[i];
-    if (L.visible) drawLayer(c, L, stateAt(L, t));
-  }
+  drawLayers(c, doc, t);
   c.restore();
   const a = ed.toScreen(0, 0), z = ui.zoom;
   c.save();

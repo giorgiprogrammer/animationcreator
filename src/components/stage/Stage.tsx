@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { geom, pictureRect, pointInPath, pointInStroke, toLocal, toWorldPt, type Bounds } from '../../core/geometry';
+import { geom, pictureRect, pointInPath, pointInStroke, type Bounds } from '../../core/geometry';
+import { apply, applyV, det, ID, inv, scaleOf, type Mat } from '../../core/mat';
 import { mkLayer } from '../../core/model';
 import { numAt, stateAt } from '../../core/props';
+import { ancestors, kidsOf, placeAll } from '../../core/scene';
 import type { Layer, LayerState, Pt, Pt2 } from '../../core/types';
 import { clamp, num } from '../../core/util';
 import { ed, type Tool } from '../../state/editor';
 import { importFiles } from '../../state/importFiles';
 import { useEd } from '../../state/hooks';
-import { cropHandles, drawStage, rotHandle, screenCorners } from './drawStage';
+import { cropHandles, drawStage, pivotScreen, rotHandle, screenCorners, toScreenM } from './drawStage';
 
 const TOOL_HINT: Partial<Record<Tool, string>> = {
   pen: 'Click to add points · click the first point to close · Enter or double-click to finish · Esc to stop',
@@ -24,53 +26,69 @@ const EDIT_HINT = 'Drag points to reshape · double-click the outline to add a p
 type Drag =
   | { k: 'pan'; s: Pt; px: number; py: number }
   | { k: 'create'; L: Layer; w0: Pt }
-  | { k: 'move'; w0: Pt; moved: boolean; starts: { L: Layer; x: number; y: number }[] }
-  | { k: 'scale'; L: Layer; S0: LayerState; i: number; b: Bounds; moved: boolean }
-  | { k: 'rot'; L: Layer; S0: LayerState; prev: number; acc: number; moved: boolean }
-  | { k: 'vertex'; L: Layer; i: number; S: LayerState }
+  /** Pinv: artboard → parent-group space, so drags follow the mouse inside rotated / scaled groups */
+  | { k: 'move'; w0: Pt; moved: boolean; starts: { L: Layer; x: number; y: number; Pinv: Mat }[] }
+  | { k: 'scale'; L: Layer; S0: LayerState; i: number; b: Bounds; Pinv: Mat; moved: boolean }
+  | { k: 'rot'; L: Layer; S0: LayerState; c: Pt; sign: number; prev: number; acc: number; moved: boolean }
+  | { k: 'pivot'; L: Layer; M: Mat; Mi: Mat; b: Bounds }
+  | { k: 'vertex'; L: Layer; i: number; Mi: Mat }
   /** h: crop handle 0–7 (see cropHandles) or 8 = move the frame */
-  | { k: 'crop'; L: Layer; S: LayerState; pic: Bounds; r0: [number, number, number, number]; h: number; p0: Pt }
+  | { k: 'crop'; L: Layer; Mi: Mat; a0: Pt; pic: Bounds; r0: [number, number, number, number]; h: number; p0: Pt }
   | { k: 'marquee' };
 
 /** Space-bar state shared with the keyboard hook: hold Space + drag pans, a tap toggles playback. */
 export const space = { held: false, used: false };
 
-function hitLayer(wx: number, wy: number): Layer | null {
-  const t = ed.curT();
+/** The top-most drawn (non-group) layer under artboard point (wx, wy). */
+function hitLeaf(wx: number, wy: number): Layer | null {
+  const pl = placeAll(ed.doc, ed.curT());
   for (const L of ed.doc.layers) {
-    if (!L.visible || L.locked) continue;
-    const S = stateAt(L, t), lp = toLocal(S, wx, wy);
-    if (!lp) continue;
-    const g = geom(L);
-    if (ed.ui.sel.includes(L.id)) {
-      const b = g.b;
-      if (lp.x >= b.x && lp.x <= b.x + b.w && lp.y >= b.y && lp.y <= b.y + b.h) return L;
-    }
+    if (L.type === 'group') continue;
+    const p = pl.get(L.id)!, Mi = p.visible && !p.locked ? inv(p.M) : null;
+    if (!Mi) continue;
+    const [lx, ly] = apply(Mi, wx, wy), g = geom(L);
     if (L.type === 'path' && !L.props.closed) {
-      const w = Math.max(L.props.strokeWidth, 10 / ed.ui.zoom / Math.max(Math.abs(S.scaleX), Math.abs(S.scaleY), 0.01));
-      if (pointInStroke(g.path, lp.x, lp.y, w)) return L;
-    } else if (pointInPath(g.path, lp.x, lp.y)) return L;
+      if (pointInStroke(g.path, lx, ly, Math.max(L.props.strokeWidth, 10 / ed.ui.zoom / Math.max(scaleOf(p.M), 0.01)))) return L;
+    } else if (pointInPath(g.path, lx, ly)) return L;
   }
   return null;
 }
 
+/** A selected layer whose bounding box contains the point (grab a selected group between its parts). */
+function hitSelected(wx: number, wy: number): Layer | null {
+  const t = ed.curT();
+  for (const L of ed.selLayers()) {
+    if (!ed.shown(L) || ed.isLocked(L)) continue;
+    const Mi = inv(ed.worldMat(L, t));
+    if (!Mi) continue;
+    const [lx, ly] = apply(Mi, wx, wy), b = ed.bounds(L, t);
+    if (lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h) return L;
+  }
+  return null;
+}
+
+/** What a click selects: the item at the current group level; `deep` (Ctrl / ⌘) picks the layer itself. */
+function targetAt(wx: number, wy: number, deep = false): Layer | null {
+  const leaf = hitLeaf(wx, wy);
+  if (leaf) return deep ? leaf : ed.pickTarget(leaf);
+  return deep ? null : hitSelected(wx, wy);
+}
+
 /** Screen positions of a path's points. */
-export function pathScreenPts(L: Layer, S: LayerState): Pt[] {
-  return L.props.pts.map((p) => {
-    const w = toWorldPt(S, p[0], p[1]);
-    return ed.toScreen(w[0], w[1]);
-  });
+export function pathScreenPts(L: Layer): Pt[] {
+  const M = ed.worldMat(L);
+  return L.props.pts.map((p) => toScreenM(M, p[0], p[1]));
 }
 
 function vertexAt(L: Layer, sx: number, sy: number) {
-  const pts = pathScreenPts(L, stateAt(L, ed.curT()));
+  const pts = pathScreenPts(L);
   for (let i = pts.length - 1; i >= 0; i--) if (Math.hypot(pts[i].x - sx, pts[i].y - sy) < 8) return i;
   return -1;
 }
 
 /** Nearest spot on the path's control polygon within `tol` screen px: where a new point would go. */
 function segmentAt(L: Layer, s: Pt, tol: number): { i: number; p: Pt2 } | null {
-  const pts = pathScreenPts(L, stateAt(L, ed.curT())), n = pts.length, segs = L.props.closed ? n : n - 1;
+  const pts = pathScreenPts(L), n = pts.length, segs = L.props.closed ? n : n - 1;
   let best: { i: number; u: number } | null = null, bd = tol;
   for (let i = 0; i < segs; i++) {
     const a = pts[i], b = pts[(i + 1) % n], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
@@ -84,29 +102,35 @@ function segmentAt(L: Layer, s: Pt, tol: number): { i: number; p: Pt2 } | null {
 }
 
 function onPathStroke(L: Layer, w: Pt) {
-  const S = stateAt(L, ed.curT()), lp = toLocal(S, w.x, w.y);
-  if (!lp) return false;
-  return pointInStroke(geom(L).path, lp.x, lp.y, Math.max(L.props.strokeWidth, 12 / ed.ui.zoom / Math.max(Math.abs(S.scaleX), Math.abs(S.scaleY), 0.01)));
+  const M = ed.worldMat(L), Mi = inv(M);
+  if (!Mi) return false;
+  const [lx, ly] = apply(Mi, w.x, w.y);
+  return pointInStroke(geom(L).path, lx, ly, Math.max(L.props.strokeWidth, 12 / ed.ui.zoom / Math.max(scaleOf(M), 0.01)));
 }
 
 /** What a press at screen (sx, sy) / world w does in crop mode: a handle 0–7, 8 to move the frame, -1 outside. */
 function cropHit(L: Layer, sx: number, sy: number, w: Pt) {
-  const S = stateAt(L, ed.curT()), hs = cropHandles(L, S);
+  const M = ed.worldMat(L), hs = cropHandles(L, M);
   for (let i = 0; i < 8; i++) if (Math.hypot(hs[i].x - sx, hs[i].y - sy) < 9) return i;
-  const lp = toLocal(S, w.x, w.y), pic = pictureRect(L.props);
-  return lp && lp.x >= pic.x && lp.x <= pic.x + pic.w && lp.y >= pic.y && lp.y <= pic.y + pic.h ? 8 : -1;
+  const Mi = inv(M), pic = pictureRect(L.props);
+  if (!Mi) return -1;
+  const [lx, ly] = apply(Mi, w.x, w.y);
+  return lx >= pic.x && lx <= pic.x + pic.w && ly >= pic.y && ly <= pic.y + pic.h ? 8 : -1;
 }
 const CROP_CURSOR = ['nwse-resize', 'nesw-resize', 'nwse-resize', 'nesw-resize', 'ns-resize', 'ew-resize', 'ns-resize', 'ew-resize', 'move'];
 
-function handleAt(sx: number, sy: number): { k: 'scale'; i: number } | { k: 'rot' } | null {
+function handleAt(sx: number, sy: number): { k: 'scale'; i: number } | { k: 'rot' } | { k: 'pivot' } | null {
   if (ed.editPathLayer() || ed.cropLayer()) return null;
-  const sel = ed.selLayers().filter((l) => l.visible);
-  if (sel.length !== 1 || sel[0].locked) return null;
-  const cs = screenCorners(sel[0], stateAt(sel[0], ed.curT()));
-  if (Math.hypot(cs[0].x - cs[2].x, cs[0].y - cs[2].y) < 2) return null;
-  for (let i = 0; i < 4; i++) if (Math.hypot(cs[i].x - sx, cs[i].y - sy) < 8) return { k: 'scale', i };
-  const rh = rotHandle(cs).p;
-  return Math.hypot(rh.x - sx, rh.y - sy) < 9 ? { k: 'rot' } : null;
+  const sel = ed.selLayers().filter((l) => ed.shown(l));
+  if (sel.length !== 1 || ed.isLocked(sel[0])) return null;
+  const cs = screenCorners(sel[0]);
+  if (Math.hypot(cs[0].x - cs[2].x, cs[0].y - cs[2].y) >= 2) {
+    for (let i = 0; i < 4; i++) if (Math.hypot(cs[i].x - sx, cs[i].y - sy) < 8) return { k: 'scale', i };
+    const rh = rotHandle(cs).p;
+    if (Math.hypot(rh.x - sx, rh.y - sy) < 9) return { k: 'rot' };
+  }
+  const pv = pivotScreen(sel[0]);
+  return Math.hypot(pv.x - sx, pv.y - sy) < 8 ? { k: 'pivot' } : null;
 }
 
 const baseCursor = () => (space.held || ed.ui.tool === 'hand' ? 'grab' : ed.ui.tool === 'select' ? 'default' : 'crosshair');
@@ -190,9 +214,9 @@ export function Stage() {
     const marqueeSelect = () => {
       const m = ed.ui.marquee!, t = ed.curT();
       const x0 = Math.min(m.a.x, m.b.x), x1 = Math.max(m.a.x, m.b.x), y0 = Math.min(m.a.y, m.b.y), y1 = Math.max(m.a.y, m.b.y);
-      const hits = ed.doc.layers.filter((L) => {
-        if (!L.visible || L.locked) return false;
-        const cs = screenCorners(L, stateAt(L, t)), xs = cs.map((p) => p.x), ys = cs.map((p) => p.y);
+      const hits = kidsOf(ed.doc, m.scope).filter((L) => {
+        if (!ed.shown(L) || ed.isLocked(L)) return false;
+        const cs = screenCorners(L, t), xs = cs.map((p) => p.x), ys = cs.map((p) => p.y);
         return Math.max(...xs) >= x0 && Math.min(...xs) <= x1 && Math.max(...ys) >= y0 && Math.min(...ys) <= y1;
       });
       ed.setSel([...m.base, ...hits.map((L) => L.id)]);
@@ -243,11 +267,12 @@ export function Stage() {
       }
       const CL = ed.cropLayer();
       if (CL) {
-        const h = cropHit(CL, s.x, s.y, w), S = stateAt(CL, ed.curT()), p0 = toLocal(S, w.x, w.y), P = CL.props;
-        if (h >= 0 && p0) {
+        const h = cropHit(CL, s.x, s.y, w), Mi = inv(ed.worldMat(CL)), P = CL.props;
+        if (h >= 0 && Mi) {
+          const p0 = apply(Mi, w.x, w.y);
           ed.begin();
           ed.dragging = true;
-          drag = { k: 'crop', L: CL, S, pic: pictureRect(P), r0: [-P.w / 2, -P.h / 2, P.w / 2, P.h / 2], h, p0 };
+          drag = { k: 'crop', L: CL, Mi, a0: { x: P.ax, y: P.ay }, pic: pictureRect(P), r0: [-P.w / 2, -P.h / 2, P.w / 2, P.h / 2], h, p0: { x: p0[0], y: p0[1] } };
           return;
         }
         ed.exitCrop(); // clicked elsewhere: finish cropping and treat it as a normal click
@@ -259,24 +284,29 @@ export function Stage() {
           ed.selectPathPoint(vi);
           ed.begin();
           ed.dragging = true;
-          drag = { k: 'vertex', L: EL, i: vi, S: stateAt(EL, ed.curT()) };
+          drag = { k: 'vertex', L: EL, i: vi, Mi: inv(ed.worldMat(EL)) ?? ID };
           return;
         }
         const onStroke = onPathStroke(EL, w), seg = segmentAt(EL, s, onStroke ? Infinity : 10);
-        if (seg || onStroke || hitLayer(w.x, w.y) === EL) return ed.selectPathPoint(null);
+        if (seg || onStroke || hitLeaf(w.x, w.y) === EL) return ed.selectPathPoint(null);
         ed.exitPathEdit(); // clicked elsewhere: leave point editing and treat it as a normal click
       }
       const h = handleAt(s.x, s.y);
       if (h) {
-        const L = ed.selLayers().find((l) => l.visible)!, S = stateAt(L, ed.curT());
+        const L = ed.selLayers().find((l) => ed.shown(l))!, S = stateAt(L, ed.curT()), PM = ed.parentMat(L);
         ed.begin();
         ed.dragging = true;
-        drag = h.k === 'scale'
-          ? { k: 'scale', L, S0: S, i: h.i, b: geom(L).b, moved: false }
-          : { k: 'rot', L, S0: S, prev: Math.atan2(w.y - S.y, w.x - S.x), acc: 0, moved: false };
+        if (h.k === 'scale') drag = { k: 'scale', L, S0: S, i: h.i, b: ed.bounds(L), Pinv: inv(PM) ?? ID, moved: false };
+        else if (h.k === 'rot') {
+          const c = apply(PM, S.x, S.y);
+          drag = { k: 'rot', L, S0: S, c: { x: c[0], y: c[1] }, sign: det(PM) < 0 ? -1 : 1, prev: Math.atan2(w.y - c[1], w.x - c[0]), acc: 0, moved: false };
+        } else {
+          const M = ed.worldMat(L);
+          drag = { k: 'pivot', L, M, Mi: inv(M) ?? ID, b: ed.bounds(L) };
+        }
         return;
       }
-      const L = hitLayer(w.x, w.y);
+      const L = targetAt(w.x, w.y, e.ctrlKey || e.metaKey);
       if (L) {
         if (e.shiftKey) {
           if (ed.ui.sel.includes(L.id)) return ed.setSel(ed.ui.sel.filter((i) => i !== L.id));
@@ -286,11 +316,15 @@ export function Stage() {
         const t = ed.curT();
         ed.begin();
         ed.dragging = true;
-        drag = { k: 'move', w0: w, moved: false, starts: ed.selLayers().filter((l) => !l.locked).map((l) => ({ L: l, x: numAt(l, 'x', t), y: numAt(l, 'y', t) })) };
+        drag = {
+          k: 'move', w0: w, moved: false,
+          starts: ed.topSelected().filter((l) => !ed.isLocked(l)).map((l) => ({ L: l, x: numAt(l, 'x', t), y: numAt(l, 'y', t), Pinv: inv(ed.parentMat(l, t)) ?? ID })),
+        };
         return;
       }
+      const scope = ed.scope();
       if (!e.shiftKey) { ed.ui.selKeys.clear(); ed.setSel([]); }
-      ed.ui.marquee = { a: s, b: s, base: e.shiftKey ? [...ed.ui.sel] : [] };
+      ed.ui.marquee = { a: s, b: s, base: e.shiftKey ? [...ed.ui.sel] : [], scope };
       drag = { k: 'marquee' };
     };
 
@@ -317,8 +351,8 @@ export function Stage() {
         if (ed.ui.tool === 'select' && !space.held) {
           const h = handleAt(s.x, s.y);
           let L: Layer | null = null;
-          if (h) cur = h.k === 'rot' ? 'grab' : h.i % 2 ? 'nesw-resize' : 'nwse-resize';
-          else if ((L = hitLayer(w.x, w.y))) cur = 'move';
+          if (h) cur = h.k === 'rot' ? 'grab' : h.k === 'pivot' ? 'crosshair' : h.i % 2 ? 'nesw-resize' : 'nwse-resize';
+          else if ((L = targetAt(w.x, w.y, e.ctrlKey || e.metaKey))) cur = 'move';
           if (L !== ed.ui.hover) { ed.ui.hover = L; ed.redraw(); }
         }
         cv.style.cursor = cur;
@@ -350,15 +384,20 @@ export function Stage() {
             ed.pauseIfPlaying();
           }
           if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
-          for (const o of d.starts) { ed.setProp(o.L, 'x', num(o.x + dx, 1)); ed.setProp(o.L, 'y', num(o.y + dy, 1)); }
+          for (const o of d.starts) {
+            const [px, py] = applyV(o.Pinv, dx, dy);
+            ed.setProp(o.L, 'x', num(o.x + px, 1));
+            ed.setProp(o.L, 'y', num(o.y + py, 1));
+          }
           ed.changed();
           break;
         }
         case 'scale': {
           if (!d.moved) { d.moved = true; ed.pauseIfPlaying(); }
-          const S0 = d.S0, r = (S0.rotation * Math.PI) / 180, co = Math.cos(r), si = Math.sin(r), dx = w.x - S0.x, dy = w.y - S0.y;
-          const lx = co * dx + si * dy, ly = -si * dx + co * dy, b = d.b;
-          const cx = [b.x, b.x + b.w, b.x + b.w, b.x][d.i], cy = [b.y, b.y, b.y + b.h, b.y + b.h][d.i];
+          // the dragged corner follows the mouse, measured from the pivot in the parent's space
+          const S0 = d.S0, q = apply(d.Pinv, w.x, w.y), r = (S0.rotation * Math.PI) / 180, co = Math.cos(r), si = Math.sin(r);
+          const dx = q[0] - S0.x, dy = q[1] - S0.y, lx = co * dx + si * dy, ly = -si * dx + co * dy, b = d.b;
+          const cx = [b.x, b.x + b.w, b.x + b.w, b.x][d.i] - d.L.props.ax, cy = [b.y, b.y, b.y + b.h, b.y + b.h][d.i] - d.L.props.ay;
           let sx = Math.abs(cx) > 1e-6 ? lx / cx : S0.scaleX, sy = Math.abs(cy) > 1e-6 ? ly / cy : S0.scaleY;
           // pictures keep their proportions unless Shift is held; shapes the other way round
           if (e.shiftKey !== (d.L.type === 'image')) {
@@ -373,21 +412,33 @@ export function Stage() {
         }
         case 'rot': {
           if (!d.moved) { d.moved = true; ed.pauseIfPlaying(); }
-          const a1 = Math.atan2(w.y - d.S0.y, w.x - d.S0.x);
+          const a1 = Math.atan2(w.y - d.c.y, w.x - d.c.x);
           let da = a1 - d.prev;
           if (da > Math.PI) da -= Math.PI * 2;
           if (da < -Math.PI) da += Math.PI * 2;
           d.acc += da;
           d.prev = a1;
-          let rot = d.S0.rotation + (d.acc * 180) / Math.PI;
+          let rot = d.S0.rotation + (d.sign * d.acc * 180) / Math.PI;
           if (e.shiftKey) rot = Math.round(rot / 15) * 15;
           ed.setProp(d.L, 'rotation', num(rot, 1));
           ed.changed();
           break;
         }
+        case 'pivot': {
+          // snaps to the corners, edge middles and centre of the bounds
+          const b = d.b, l = apply(d.Mi, w.x, w.y);
+          let px = l[0], py = l[1];
+          for (const fx of [0, 0.5, 1])
+            for (const fy of [0, 0.5, 1]) {
+              const x = b.x + b.w * fx, y = b.y + b.h * fy, sp = toScreenM(d.M, x, y);
+              if (Math.hypot(sp.x - s.x, sp.y - s.y) < 7) { px = x; py = y; }
+            }
+          ed.setPivot(d.L, px, py);
+          break;
+        }
         case 'vertex': {
-          let lp = toLocal(d.S, w.x, w.y);
-          if (!lp) break;
+          const v = apply(d.Mi, w.x, w.y);
+          let lp = { x: v[0], y: v[1] };
           if (e.shiftKey) {
             // constrain to the point's original horizontal / vertical line
             const o = d.L.props.pts[d.i];
@@ -397,10 +448,9 @@ export function Stage() {
           break;
         }
         case 'crop': {
-          const lp = toLocal(d.S, w.x, w.y);
-          if (!lp) break;
+          const lp = apply(d.Mi, w.x, w.y);
           const { pic, r0, h } = d, MIN = 2;
-          const dx = lp.x - d.p0.x, dy = lp.y - d.p0.y;
+          const dx = lp[0] - d.p0.x, dy = lp[1] - d.p0.y;
           let [l, t, r, b] = r0;
           if (h === 8) {
             const mx = clamp(dx, pic.x - r0[0], pic.x + pic.w - r0[2]), my = clamp(dy, pic.y - r0[1], pic.y + pic.h - r0[3]);
@@ -424,7 +474,7 @@ export function Stage() {
               if (T_) t = ay - fh; else b = ay + fh;
             }
           }
-          ed.setCropRect(d.L, d.S, pic, l, t, r, b);
+          ed.setCropRect(d.L, d.a0, pic, l, t, r, b);
           break;
         }
         case 'marquee':
@@ -472,9 +522,16 @@ export function Stage() {
         if (seg) ed.insertPathPoint(seg.i, seg.p);
         return;
       }
-      const L = hitLayer(w.x, w.y);
-      if (L?.type === 'path') ed.enterPathEdit(L);
-      else if (L?.type === 'image') ed.enterCrop(L);
+      const leaf = hitLeaf(w.x, w.y);
+      if (!leaf) return;
+      const L = ed.pickTarget(leaf);
+      if (L.type === 'group') {
+        // step into the group: select the part under the mouse one level down
+        const chain = [leaf, ...ancestors(ed.doc, leaf)];
+        ed.ui.selKeys.clear();
+        ed.setSel([chain[chain.indexOf(L) - 1].id]);
+      } else if (L.type === 'path') ed.enterPathEdit(L);
+      else if (L.type === 'image') ed.enterCrop(L);
     };
 
     const leave = () => {

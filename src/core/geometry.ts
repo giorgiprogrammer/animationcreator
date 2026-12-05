@@ -67,6 +67,8 @@ export function geom(L: Layer): { path: Path2D; b: Bounds } {
       path.rect(-w / 2, -h / 2, w, h);
       return { path, b: { x: -w / 2, y: -h / 2, w, h } };
     }
+    case 'group':
+      return { path: new Path2D(), b: { x: 0, y: 0, w: 0, h: 0 } };
     case 'path': {
       const path = new Path2D(pathD(P.pts, P.closed, P.smooth));
       if (!P.pts.length) return { path, b: { x: 0, y: 0, w: 0, h: 0 } };

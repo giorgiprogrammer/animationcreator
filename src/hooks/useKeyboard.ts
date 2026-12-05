@@ -34,7 +34,8 @@ export function useKeyboard() {
         return;
       }
       if (mod && k === 'd') { e.preventDefault(); ed.duplicateLayers(); return; }
-      if (mod && k === 'a') { e.preventDefault(); ed.setSel(ed.doc.layers.filter((l) => l.visible && !l.locked).map((l) => l.id)); return; }
+      if (mod && k === 'a') { e.preventDefault(); ed.selectAll(); return; }
+      if (mod && k === 'g') { e.preventDefault(); if (e.shiftKey) ed.ungroupSelection(); else ed.groupSelection(); return; }
       if (mod && (e.key === ']' || e.key === '[')) { e.preventDefault(); ed.moveLayers(e.key === ']' ? -1 : 1); return; }
       if (mod || e.altKey) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -49,6 +50,7 @@ export function useKeyboard() {
         else if (ed.cropLayer()) ed.exitCrop();
         else if (ed.editPathLayer()) ed.exitPathEdit();
         else if (ed.ui.tool !== 'select') ed.setTool('select');
+        else if (ed.exitScope()) { /* stepped out of the group */ }
         else { ed.ui.selKeys.clear(); ed.setSel([]); }
         return;
       }
@@ -80,7 +82,7 @@ export function useKeyboard() {
           ed.act(() => ed.setPathPoint(pi, px + dx, py + dy));
           return;
         }
-        const ls = ed.selLayers().filter((l) => !l.locked);
+        const ls = ed.topSelected().filter((l) => !ed.isLocked(l));
         if (ls.length) {
           const tt = ed.curT();
           ed.act(() => {

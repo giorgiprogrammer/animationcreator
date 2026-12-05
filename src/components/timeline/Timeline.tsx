@@ -2,6 +2,7 @@ import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EASE_LABEL } from '../../core/easing';
 import { animProps, fmtVal, PMAP, valueAt } from '../../core/props';
+import { ancestors } from '../../core/scene';
 import type { AnimKey, Layer } from '../../core/types';
 import { clamp, num } from '../../core/util';
 import { ed } from '../../state/editor';
@@ -202,19 +203,19 @@ export function Timeline() {
         </div>
         <div id="tl-rows" onPointerDown={onRowsDown} onDoubleClick={onRowsDbl}>
           {!doc.layers.length && <div className="empty">The timeline fills in as you add layers and keyframes.</div>}
-          {doc.layers.map((L) => {
-            const sel = ui.sel.includes(L.id), exp = ui.expanded.has(L.id), aps = animProps(L);
+          {doc.layers.filter((L) => !ed.isFolded(L)).map((L) => {
+            const sel = ui.sel.includes(L.id), exp = ui.expanded.has(L.id), aps = animProps(L), depth = ancestors(doc, L).length, hid = !ed.shown(L);
             const times = [...new Set(aps.flatMap((p) => L.tracks[p]!.map((k) => num(k.t, 6))))];
             const sumOn = (t: number) => aps.some((p) => L.tracks[p]!.some((k) => Math.abs(k.t - t) < 1e-6 && ui.selKeys.has(k.id)));
             return (
               <div key={L.id} style={{ display: 'contents' }}>
-                <div className={'tr lay' + (sel ? ' sel' : '') + (L.visible ? '' : ' hid')} data-l={L.id}>
-                  <div className="tl-lab">
+                <div className={'tr lay' + (sel ? ' sel' : '') + (hid ? ' hid' : '')} data-l={L.id}>
+                  <div className="tl-lab" style={{ paddingLeft: 8 + depth * 12 }}>
                     <button className="tw" onClick={() => ed.toggleExpanded(L.id)} aria-label={`${exp ? 'Collapse' : 'Expand'} ${L.name}`}
                       style={aps.length ? undefined : { visibility: 'hidden' }}>
                       {exp ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                     </button>
-                    <span className="sw" style={{ background: L.props.fill }} />
+                    {L.type === 'group' ? <span className="sw grp" /> : <span className="sw" style={{ background: L.props.fill }} />}
                     <span className="nm">{L.name}</span>
                   </div>
                   <div className="tl-trk"><div className="in">
@@ -226,8 +227,8 @@ export function Timeline() {
                 {exp && aps.map((p) => {
                   const tr = L.tracks[p]!;
                   return (
-                    <div key={p} className={'tr prop' + (L.visible ? '' : ' hid')} data-l={L.id} data-p={p}>
-                      <div className="tl-lab"><span>{PMAP[p].label}</span><PropValue L={L} p={p} /><KeyButton L={L} p={p} compact /></div>
+                    <div key={p} className={'tr prop' + (hid ? ' hid' : '')} data-l={L.id} data-p={p}>
+                      <div className="tl-lab" style={{ paddingLeft: 32 + depth * 12 }}><span>{PMAP[p].label}</span><PropValue L={L} p={p} /><KeyButton L={L} p={p} compact /></div>
                       <div className="tl-trk"><div className="in">
                         {tr.slice(0, -1).map((a, i) => {
                           const b = tr[i + 1];

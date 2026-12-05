@@ -1,7 +1,8 @@
-import { Copy, Crop, Diamond, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Copy, Crop, Crosshair, Diamond, Group, Ungroup, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { cropOf } from '../../core/geometry';
+import { kidsOf } from '../../core/scene';
 import { BZ_PRESETS, bzOf, EASE_LABEL } from '../../core/easing';
 import { FPS_OPTIONS, TYPE_NAME } from '../../core/model';
 import { hasAnim, PMAP, valueAt } from '../../core/props';
@@ -54,6 +55,9 @@ function SceneInspector() {
             ['Del', 'Delete selected keys, else layers'],
             ['Ctrl Z / ⇧Z', 'Undo / redo'],
             ['Ctrl D', 'Duplicate layer'],
+            ['Ctrl G / ⇧G', 'Group / ungroup'],
+            ['Dbl-click · Esc', 'Step into a group · back out'],
+            ['Ctrl click', 'Pick a layer inside a group directly'],
             ['I · Ctrl V', 'Import / paste a picture (or drop it on the stage)'],
             ['F9', 'Ease in-out on selected keys'],
             ['Ctrl wheel', 'Zoom · wheel pans'],
@@ -74,6 +78,18 @@ function ShapeFields({ L }: { L: Layer }) {
     </div>
   );
   switch (L.type) {
+    case 'group': {
+      const n = kidsOf(ed.doc, L.id).length;
+      return (
+        <>
+          <p className="note" style={{ marginTop: 0 }}>
+            {n} layer{n === 1 ? '' : 's'} inside. Moving, rotating, scaling or fading the group moves everything in it, and the parts keep
+            their own animation. Double-click it on the stage to work inside it; Esc steps back out.
+          </p>
+          <button type="button" className="btn full" style={{ marginTop: 10 }} disabled={dis} onClick={ed.ungroupSelection}><Ungroup size={14} /> Ungroup</button>
+        </>
+      );
+    }
     case 'rect':
       return <>{wh}<NumField label="Corner radius" value={P.radius} dec={1} min={0} disabled={dis} onChange={(v) => ed.setStatic('radius', v)} /></>;
     case 'ellipse':
@@ -291,15 +307,21 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
         <div className="g2"><AnimField L={L} p="x" t={t} /><AnimField L={L} p="y" t={t} /></div>
         <div className="g2"><AnimField L={L} p="scaleX" t={t} /><AnimField L={L} p="scaleY" t={t} /></div>
         <div className="g2"><AnimField L={L} p="rotation" t={t} /><AnimField L={L} p="opacity" t={t} /></div>
+        <div className="g2">
+          <NumField label="Pivot X" value={L.props.ax} dec={1} disabled={dis} onChange={(v) => ed.setPivot(L, v, L.props.ay)} />
+          <NumField label="Pivot Y" value={L.props.ay} dec={1} disabled={dis} onChange={(v) => ed.setPivot(L, L.props.ax, v)} />
+        </div>
+        <button type="button" className="btn full" disabled={dis} onClick={ed.centerPivots}><Crosshair size={14} /> Center pivot</button>
+        <p className="note">Rotation and scale turn around the pivot (⊕ on the stage): drag it to a joint, e.g. a shoulder. X / Y is where the pivot sits.</p>
       </section>
-      <section className="sec">
+      {L.type !== 'group' && <section className="sec">
         <h4>Appearance</h4>
         {L.type !== 'image' && <AnimField L={L} p="fill" t={t} />}
         <div className="g2">
           <ColorField label={L.type === 'image' ? 'Border' : 'Stroke'} value={L.props.stroke} disabled={dis} onChange={(v) => ed.setStatic('stroke', v)} />
           <NumField label="Width" value={L.props.strokeWidth} dec={1} min={0} max={200} disabled={dis} onChange={(v) => ed.setStatic('strokeWidth', v)} />
         </div>
-      </section>
+      </section>}
       <section className="sec"><h4>{TYPE_NAME[L.type]}</h4><ShapeFields L={L} /></section>
       <EffectsSection L={L} t={t} />
       {es.length > 0 && <KeySection es={es} />}
@@ -307,6 +329,7 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
         <div className="btnrow">
           <button type="button" className="btn" disabled={dis} onClick={ed.keySelected}><Diamond size={14} /> Key now</button>
           <button type="button" className="btn" onClick={ed.duplicateLayers}><Copy size={14} /> Duplicate</button>
+          <button type="button" className="btn" onClick={ed.groupSelection} title="Ctrl+G"><Group size={14} /> Group</button>
           <button type="button" className="btn" disabled={dis || !hasAnim(L)} onClick={ed.clearAnim}>Clear animation</button>
           <button type="button" className="btn danger" onClick={ed.deleteLayers}><Trash2 size={14} /> Delete</button>
         </div>

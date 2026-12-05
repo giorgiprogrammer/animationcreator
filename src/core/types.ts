@@ -1,4 +1,4 @@
-export type LayerType = 'rect' | 'ellipse' | 'star' | 'text' | 'path' | 'image';
+export type LayerType = 'rect' | 'ellipse' | 'star' | 'text' | 'path' | 'image' | 'group';
 export type Ease = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'bezier' | 'hold';
 export type Bz = [number, number, number, number];
 export type AnimKey =
@@ -26,6 +26,9 @@ export interface LayerProps {
   scaleX: number;
   scaleY: number;
   opacity: number;
+  /** pivot (anchor) in layer-local units: the point that sits at (x, y) and that rotation and scale turn around */
+  ax: number;
+  ay: number;
   fill: string;
   stroke: string;
   strokeWidth: number;
@@ -64,6 +67,8 @@ export interface Layer {
   id: string;
   name: string;
   type: LayerType;
+  /** id of the group this layer belongs to; its x / y / rotation / scale are relative to that group */
+  parent?: string;
   visible: boolean;
   locked: boolean;
   props: LayerProps;
@@ -80,7 +85,7 @@ export interface Doc {
   duration: number;
   fps: Fps;
   loop: boolean;
-  /** index 0 is the top-most layer */
+  /** index 0 is the top-most layer; a group's descendants always follow it directly */
   layers: Layer[];
 }
 

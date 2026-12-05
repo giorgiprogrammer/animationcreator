@@ -1,20 +1,37 @@
 import { imageFor } from './assets';
 import { cropOf, fontOf, geom } from './geometry';
-import { filterCss, stateAt } from './props';
+import { filterCss } from './props';
+import { placeAll, type Placed } from './scene';
 import type { Doc, Layer, LayerState } from './types';
-import { clamp } from './util';
 
-export function drawLayer(c: CanvasRenderingContext2D, L: Layer, S: LayerState) {
-  const P = L.props;
+/** Draw one placed layer with its world transform, inherited opacity and effects. */
+export function drawPlaced(c: CanvasRenderingContext2D, p: Placed) {
+  if (p.L.type === 'group') return;
+  const m = c.getTransform(), k0 = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
   c.save();
-  c.translate(S.x, S.y);
-  c.rotate((S.rotation * Math.PI) / 180);
-  c.scale(S.scaleX, S.scaleY);
-  c.globalAlpha *= clamp(S.opacity, 0, 1);
+  c.transform(...p.M);
+  c.globalAlpha *= p.alpha;
+  // canvas filters work in bitmap pixels: blur is scaled so it stays in layer units
+  const f = p.fx.map((e) => filterCss(e.S, k0 * e.k)).filter((s) => s !== 'none').join(' ');
+  if (f) c.filter = f;
+  drawShape(c, p.L, p.S);
+  c.restore();
+}
+
+/** Draw every visible layer, bottom first, in the current (artboard) coordinate system. */
+export function drawLayers(c: CanvasRenderingContext2D, doc: Doc, t: number) {
+  const pl = placeAll(doc, t);
+  for (let i = doc.layers.length - 1; i >= 0; i--) {
+    const p = pl.get(doc.layers[i].id)!;
+    if (p.visible) drawPlaced(c, p);
+  }
+}
+
+/** A layer's own drawing, in its local (geometry) space. */
+function drawShape(c: CanvasRenderingContext2D, L: Layer, S: LayerState) {
+  const P = L.props;
   c.lineJoin = 'round';
   c.lineCap = 'round';
-  const fx = filterCss(S, blurScale(c));
-  if (fx !== 'none') c.filter = fx;
   if (L.type === 'image') drawImageLayer(c, L);
   else if (L.type === 'text') {
     c.font = fontOf(P);
@@ -39,13 +56,6 @@ export function drawLayer(c: CanvasRenderingContext2D, L: Layer, S: LayerState) 
       c.stroke(path);
     }
   }
-  c.restore();
-}
-
-/** Canvas filters work in bitmap pixels, so blur is scaled by the current transform to stay in layer units. */
-function blurScale(c: CanvasRenderingContext2D) {
-  const m = c.getTransform();
-  return Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
 }
 
 function drawImageLayer(c: CanvasRenderingContext2D, L: Layer) {
@@ -81,8 +91,5 @@ function drawImageLayer(c: CanvasRenderingContext2D, L: Layer) {
 export function renderScene(c: CanvasRenderingContext2D, doc: Doc, t: number) {
   c.fillStyle = doc.background;
   c.fillRect(0, 0, doc.width, doc.height);
-  for (let i = doc.layers.length - 1; i >= 0; i--) {
-    const L = doc.layers[i];
-    if (L.visible) drawLayer(c, L, stateAt(L, t));
-  }
+  drawLayers(c, doc, t);
 }

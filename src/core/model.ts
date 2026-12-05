@@ -1,16 +1,17 @@
 import { isEase } from './easing';
 import { PROPS } from './props';
+import { orderLayers } from './scene';
 import type { Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
 import { clamp, isHex, uid } from './util';
 
-export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path', 'image'];
-export const TYPE_NAME: Record<LayerType, string> = { rect: 'Rectangle', ellipse: 'Ellipse', star: 'Star', text: 'Text', path: 'Path', image: 'Image' };
+export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path', 'image', 'group'];
+export const TYPE_NAME: Record<LayerType, string> = { rect: 'Rectangle', ellipse: 'Ellipse', star: 'Star', text: 'Text', path: 'Path', image: 'Image', group: 'Group' };
 export const PALETTE = ['#5b8cff', '#ff6b6b', '#f2c14e', '#3ddc97', '#b06bff', '#ff9f5b', '#4fd1e8'];
 export const FPS_OPTIONS: Fps[] = [24, 30, 60];
 
 export function baseProps(type: LayerType): LayerProps {
   const b: LayerProps = {
-    x: 480, y: 270, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1,
+    x: 480, y: 270, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1, ax: 0, ay: 0,
     fill: '#5b8cff', stroke: '#ffffff', strokeWidth: 0, w: 120, h: 120,
     radius: 0, points: 5, inner: 0.45,
     text: 'Text', fontSize: 48, fontWeight: 700, fontFamily: 'Inter',
@@ -108,13 +109,14 @@ export function normalize(input: unknown): Doc {
     loop: d.loop !== false,
     layers: [],
   };
-  const seen = new Set<string>();
+  const seen = new Set<string>(), idMap = new Map<string, string>();
   const fresh = (id: unknown) => {
     let s = String(id || '');
     if (!s || seen.has(s)) s = uid();
     seen.add(s);
     return s;
   };
+  const parents = new Map<Layer, string>();
   for (const raw of d.layers as Record<string, unknown>[]) {
     if (!raw || !TYPES.includes(raw.type as LayerType)) continue;
     const type = raw.type as LayerType;
@@ -133,8 +135,10 @@ export function normalize(input: unknown): Doc {
       else if (key === 'fill' || key === 'stroke') out[key] = isHex(v) ? v.toLowerCase() : bv;
       else out[key] = String(v);
     }
+    const lid = fresh(raw.id);
+    if (raw.id && !idMap.has(String(raw.id))) idMap.set(String(raw.id), lid);
     const L: Layer = {
-      id: fresh(raw.id), name: String(raw.name || TYPE_NAME[type]).slice(0, 60), type,
+      id: lid, name: String(raw.name || TYPE_NAME[type]).slice(0, 60), type,
       visible: raw.visible !== false, locked: !!raw.locked, props, tracks: {},
     };
     const tracks = (raw.tracks || {}) as Record<string, unknown>;
@@ -156,7 +160,13 @@ export function normalize(input: unknown): Doc {
         .sort((a, b) => a.t - b.t);
       if (keys.length) L.tracks[p.k] = keys;
     }
+    if (typeof raw.parent === 'string' && raw.parent) parents.set(L, raw.parent);
     o.layers.push(L);
   }
+  for (const [L, p] of parents) {
+    const id = idMap.get(p);
+    if (id && id !== L.id) L.parent = id;
+  }
+  o.layers = orderLayers(o.layers);
   return o;
 }

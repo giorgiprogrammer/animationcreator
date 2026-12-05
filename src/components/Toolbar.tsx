@@ -1,5 +1,5 @@
 import {
-  Download, FilePlus, ImagePlus, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
+  Download, FilePlus, ImagePlus, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
   SlidersHorizontal, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -46,6 +46,7 @@ function FileMenu() {
         <div id="file-menu" className="menu" role="menu" style={pos}>
           {item(FilePlus, 'New blank scene', ed.newScene)}
           {item(Play, 'Load demo scene', ed.loadDemo)}
+          {item(PersonStanding, 'Load character demo', ed.loadCharacterDemo)}
           <hr />
           {item(FolderOpen, 'Open JSON…', () => fileIn.current?.click(), 'Ctrl O')}
           {item(Save, 'Save JSON', saveJSON, 'Ctrl S')}
