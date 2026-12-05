@@ -1,0 +1,347 @@
+import { useEffect, useRef } from 'react';
+import { geom, pointInPath, pointInStroke, toLocal, type Bounds } from '../../core/geometry';
+import { mkLayer } from '../../core/model';
+import { numAt, stateAt } from '../../core/props';
+import type { Layer, LayerState, Pt } from '../../core/types';
+import { num } from '../../core/util';
+import { ed, type Tool } from '../../state/editor';
+import { useEd } from '../../state/hooks';
+import { drawStage, rotHandle, screenCorners } from './drawStage';
+
+const TOOL_HINT: Partial<Record<Tool, string>> = {
+  pen: 'Click to add points · click the first point to close · Enter or double-click to finish · Esc to stop',
+  rect: 'Drag to draw a rectangle · hold Shift for a square',
+  ellipse: 'Drag to draw an ellipse · hold Shift for a circle',
+  star: 'Drag to draw a star · hold Shift to keep it even',
+  text: 'Click on the stage to place a text layer',
+  hand: 'Drag to pan · Ctrl + wheel to zoom',
+};
+
+type Drag =
+  | { k: 'pan'; s: Pt; px: number; py: number }
+  | { k: 'create'; L: Layer; w0: Pt }
+  | { k: 'move'; w0: Pt; moved: boolean; starts: { L: Layer; x: number; y: number }[] }
+  | { k: 'scale'; L: Layer; S0: LayerState; i: number; b: Bounds; moved: boolean }
+  | { k: 'rot'; L: Layer; S0: LayerState; prev: number; acc: number; moved: boolean }
+  | { k: 'marquee' };
+
+/** Space-bar state shared with the keyboard hook: hold Space + drag pans, a tap toggles playback. */
+export const space = { held: false, used: false };
+
+function hitLayer(wx: number, wy: number): Layer | null {
+  const t = ed.curT();
+  for (const L of ed.doc.layers) {
+    if (!L.visible || L.locked) continue;
+    const S = stateAt(L, t), lp = toLocal(S, wx, wy);
+    if (!lp) continue;
+    const g = geom(L);
+    if (ed.ui.sel.includes(L.id)) {
+      const b = g.b;
+      if (lp.x >= b.x && lp.x <= b.x + b.w && lp.y >= b.y && lp.y <= b.y + b.h) return L;
+    }
+    if (L.type === 'path' && !L.props.closed) {
+      const w = Math.max(L.props.strokeWidth, 10 / ed.ui.zoom / Math.max(Math.abs(S.scaleX), Math.abs(S.scaleY), 0.01));
+      if (pointInStroke(g.path, lp.x, lp.y, w)) return L;
+    } else if (pointInPath(g.path, lp.x, lp.y)) return L;
+  }
+  return null;
+}
+
+function handleAt(sx: number, sy: number): { k: 'scale'; i: number } | { k: 'rot' } | null {
+  const sel = ed.selLayers().filter((l) => l.visible);
+  if (sel.length !== 1 || sel[0].locked) return null;
+  const cs = screenCorners(sel[0], stateAt(sel[0], ed.curT()));
+  if (Math.hypot(cs[0].x - cs[2].x, cs[0].y - cs[2].y) < 2) return null;
+  for (let i = 0; i < 4; i++) if (Math.hypot(cs[i].x - sx, cs[i].y - sy) < 8) return { k: 'scale', i };
+  const rh = rotHandle(cs).p;
+  return Math.hypot(rh.x - sx, rh.y - sy) < 9 ? { k: 'rot' } : null;
+}
+
+const baseCursor = () => (space.held || ed.ui.tool === 'hand' ? 'grab' : ed.ui.tool === 'select' ? 'default' : 'crosshair');
+
+export function Stage() {
+  const wrap = useRef<HTMLElement>(null);
+  const cvRef = useRef<HTMLCanvasElement>(null);
+  const hudRef = useRef<HTMLDivElement>(null);
+  const tool = useEd(() => ed.ui.tool);
+  const zoom = useEd(() => ed.ui.zoom);
+
+  // resize + draw loop
+  useEffect(() => {
+    const el = wrap.current!, cv = cvRef.current!, ctx = cv.getContext('2d')!;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      cv.width = Math.max(1, Math.round(r.width * dpr));
+      cv.height = Math.max(1, Math.round(r.height * dpr));
+      cv.style.width = r.width + 'px';
+      cv.style.height = r.height + 'px';
+      ed.setViewport(r.width, r.height, dpr);
+    });
+    ro.observe(el);
+    let raf = 0, drawn = -1;
+    const loop = () => {
+      if (ed.viewVersion !== drawn) {
+        drawn = ed.viewVersion;
+        drawStage(ctx);
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    document.fonts?.ready.then(() => ed.redraw());
+    return () => { ro.disconnect(); cancelAnimationFrame(raf); };
+  }, []);
+
+  // pointer interaction
+  useEffect(() => {
+    const cv = cvRef.current!;
+    let drag: Drag | null = null;
+    const spos = (e: { clientX: number; clientY: number }): Pt => {
+      const r = cv.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    const updHud = () => {
+      let s = Math.round(ed.ui.zoom * 100) + '%';
+      if (ed.ui.mouse) {
+        const w = ed.toWorld(ed.ui.mouse.x, ed.ui.mouse.y);
+        s = `x ${Math.round(w.x)}  y ${Math.round(w.y)}  ·  ` + s;
+      }
+      if (hudRef.current) hudRef.current.textContent = s;
+    };
+    const marqueeSelect = () => {
+      const m = ed.ui.marquee!, t = ed.curT();
+      const x0 = Math.min(m.a.x, m.b.x), x1 = Math.max(m.a.x, m.b.x), y0 = Math.min(m.a.y, m.b.y), y1 = Math.max(m.a.y, m.b.y);
+      const hits = ed.doc.layers.filter((L) => {
+        if (!L.visible || L.locked) return false;
+        const cs = screenCorners(L, stateAt(L, t)), xs = cs.map((p) => p.x), ys = cs.map((p) => p.y);
+        return Math.max(...xs) >= x0 && Math.min(...xs) <= x1 && Math.max(...ys) >= y0 && Math.min(...ys) <= y1;
+      });
+      ed.setSel([...m.base, ...hits.map((L) => L.id)]);
+    };
+    const penClick = (w: Pt, s: Pt, detail: number) => {
+      const P = (ed.ui.pen ??= { pts: [] });
+      if (detail >= 2 && P.pts.length >= 2) { ed.finishPen(false); ed.setTool('select'); return; }
+      if (P.pts.length > 2) {
+        const f = ed.toScreen(P.pts[0][0], P.pts[0][1]);
+        if (Math.hypot(f.x - s.x, f.y - s.y) < 9) { ed.finishPen(true); ed.setTool('select'); return; }
+      }
+      P.pts.push([num(w.x, 1), num(w.y, 1)]);
+      ed.redraw();
+    };
+
+    const down = (e: PointerEvent) => {
+      const s = spos(e), w = ed.toWorld(s.x, s.y);
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      if (e.button === 1 || ed.ui.tool === 'hand' || space.held) {
+        e.preventDefault();
+        cv.setPointerCapture(e.pointerId);
+        drag = { k: 'pan', s, px: ed.ui.panX, py: ed.ui.panY };
+        space.used = true;
+        cv.style.cursor = 'grabbing';
+        return;
+      }
+      if (e.button !== 0) return;
+      cv.setPointerCapture(e.pointerId);
+      const tool = ed.ui.tool;
+      if (tool === 'pen') return penClick(w, s, e.detail);
+      if (tool === 'text') {
+        const L = mkLayer('text', { x: num(w.x, 1), y: num(w.y, 1) }, ed.newName('text'));
+        ed.act(() => ed.addLayer(L));
+        ed.setTool('select');
+        setTimeout(() => {
+          const i = document.querySelector<HTMLTextAreaElement>('#insp-body textarea');
+          i?.focus();
+          i?.select();
+        }, 60);
+        return;
+      }
+      if (tool === 'rect' || tool === 'ellipse' || tool === 'star') {
+        ed.begin();
+        const L = mkLayer(tool, { x: w.x, y: w.y, w: 1, h: 1, fill: ed.nextColor() }, ed.newName(tool));
+        ed.addLayer(L);
+        drag = { k: 'create', L, w0: w };
+        ed.dragging = true;
+        return;
+      }
+      const h = handleAt(s.x, s.y);
+      if (h) {
+        const L = ed.selLayers().find((l) => l.visible)!, S = stateAt(L, ed.curT());
+        ed.begin();
+        ed.dragging = true;
+        drag = h.k === 'scale'
+          ? { k: 'scale', L, S0: S, i: h.i, b: geom(L).b, moved: false }
+          : { k: 'rot', L, S0: S, prev: Math.atan2(w.y - S.y, w.x - S.x), acc: 0, moved: false };
+        return;
+      }
+      const L = hitLayer(w.x, w.y);
+      if (L) {
+        if (e.shiftKey) {
+          if (ed.ui.sel.includes(L.id)) return ed.setSel(ed.ui.sel.filter((i) => i !== L.id));
+          ed.setSel([...ed.ui.sel, L.id]);
+        } else if (!ed.ui.sel.includes(L.id)) ed.setSel([L.id]);
+        else ed.setSel([...ed.ui.sel.filter((i) => i !== L.id), L.id]);
+        const t = ed.curT();
+        ed.begin();
+        ed.dragging = true;
+        drag = { k: 'move', w0: w, moved: false, starts: ed.selLayers().filter((l) => !l.locked).map((l) => ({ L: l, x: numAt(l, 'x', t), y: numAt(l, 'y', t) })) };
+        return;
+      }
+      if (!e.shiftKey) { ed.ui.selKeys.clear(); ed.setSel([]); }
+      ed.ui.marquee = { a: s, b: s, base: e.shiftKey ? [...ed.ui.sel] : [] };
+      drag = { k: 'marquee' };
+    };
+
+    const move = (e: PointerEvent) => {
+      const s = spos(e), w = ed.toWorld(s.x, s.y);
+      ed.ui.mouse = s;
+      updHud();
+      if (ed.ui.rulers || ed.ui.pen) ed.redraw();
+      if (!drag) {
+        let cur = baseCursor();
+        if (ed.ui.tool === 'select' && !space.held) {
+          const h = handleAt(s.x, s.y);
+          let L: Layer | null = null;
+          if (h) cur = h.k === 'rot' ? 'grab' : h.i % 2 ? 'nesw-resize' : 'nwse-resize';
+          else if ((L = hitLayer(w.x, w.y))) cur = 'move';
+          if (L !== ed.ui.hover) { ed.ui.hover = L; ed.redraw(); }
+        }
+        cv.style.cursor = cur;
+        return;
+      }
+      const d = drag;
+      switch (d.k) {
+        case 'pan':
+          ed.ui.panX = d.px + s.x - d.s.x;
+          ed.ui.panY = d.py + s.y - d.s.y;
+          ed.redraw();
+          break;
+        case 'create': {
+          let dx = w.x - d.w0.x, dy = w.y - d.w0.y;
+          if (e.shiftKey) {
+            const m = Math.max(Math.abs(dx), Math.abs(dy));
+            dx = Math.sign(dx || 1) * m;
+            dy = Math.sign(dy || 1) * m;
+          }
+          Object.assign(d.L.props, { w: Math.max(1, Math.abs(dx)), h: Math.max(1, Math.abs(dy)), x: d.w0.x + dx / 2, y: d.w0.y + dy / 2 });
+          ed.changed();
+          break;
+        }
+        case 'move': {
+          let dx = w.x - d.w0.x, dy = w.y - d.w0.y;
+          if (!d.moved) {
+            if (Math.hypot(dx, dy) * ed.ui.zoom < 3) return;
+            d.moved = true;
+            ed.pauseIfPlaying();
+          }
+          if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
+          for (const o of d.starts) { ed.setProp(o.L, 'x', num(o.x + dx, 1)); ed.setProp(o.L, 'y', num(o.y + dy, 1)); }
+          ed.changed();
+          break;
+        }
+        case 'scale': {
+          if (!d.moved) { d.moved = true; ed.pauseIfPlaying(); }
+          const S0 = d.S0, r = (S0.rotation * Math.PI) / 180, co = Math.cos(r), si = Math.sin(r), dx = w.x - S0.x, dy = w.y - S0.y;
+          const lx = co * dx + si * dy, ly = -si * dx + co * dy, b = d.b;
+          const cx = [b.x, b.x + b.w, b.x + b.w, b.x][d.i], cy = [b.y, b.y, b.y + b.h, b.y + b.h][d.i];
+          let sx = Math.abs(cx) > 1e-6 ? lx / cx : S0.scaleX, sy = Math.abs(cy) > 1e-6 ? ly / cy : S0.scaleY;
+          if (e.shiftKey) {
+            const kx = sx / (S0.scaleX || 1e-6), ky = sy / (S0.scaleY || 1e-6), k = Math.abs(kx) > Math.abs(ky) ? kx : ky;
+            sx = S0.scaleX * k;
+            sy = S0.scaleY * k;
+          }
+          ed.setProp(d.L, 'scaleX', num(sx, 3));
+          ed.setProp(d.L, 'scaleY', num(sy, 3));
+          ed.changed();
+          break;
+        }
+        case 'rot': {
+          if (!d.moved) { d.moved = true; ed.pauseIfPlaying(); }
+          const a1 = Math.atan2(w.y - d.S0.y, w.x - d.S0.x);
+          let da = a1 - d.prev;
+          if (da > Math.PI) da -= Math.PI * 2;
+          if (da < -Math.PI) da += Math.PI * 2;
+          d.acc += da;
+          d.prev = a1;
+          let rot = d.S0.rotation + (d.acc * 180) / Math.PI;
+          if (e.shiftKey) rot = Math.round(rot / 15) * 15;
+          ed.setProp(d.L, 'rotation', num(rot, 1));
+          ed.changed();
+          break;
+        }
+        case 'marquee':
+          ed.ui.marquee!.b = s;
+          marqueeSelect();
+          break;
+      }
+    };
+
+    const up = () => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      ed.dragging = false;
+      if (d.k === 'pan') cv.style.cursor = baseCursor();
+      else if (d.k === 'create') {
+        const P = d.L.props;
+        if (P.w < 4 && P.h < 4) Object.assign(P, { w: 120, h: 120, x: d.w0.x, y: d.w0.y });
+        Object.assign(P, { w: num(P.w, 1), h: num(P.h, 1), x: num(P.x, 1), y: num(P.y, 1) });
+        ed.end();
+        ed.setTool('select');
+      } else if (d.k === 'marquee') ed.ui.marquee = null;
+      else ed.end();
+      ed.changed();
+    };
+
+    const leave = () => {
+      ed.ui.mouse = null;
+      ed.ui.hover = null;
+      ed.redraw();
+      updHud();
+    };
+
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const s = spos(e), k = e.deltaMode ? 33 : 1;
+      if (e.ctrlKey || e.metaKey) ed.zoomAt(ed.ui.zoom * Math.exp(-Math.max(-60, Math.min(60, e.deltaY * k)) * 0.01), s.x, s.y);
+      else {
+        if (e.shiftKey && !e.deltaX) ed.ui.panX -= e.deltaY * k;
+        else { ed.ui.panX -= e.deltaX * k; ed.ui.panY -= e.deltaY * k; }
+        ed.redraw();
+      }
+      updHud();
+    };
+    const noMenu = (e: Event) => e.preventDefault();
+
+    cv.addEventListener('pointerdown', down);
+    cv.addEventListener('pointermove', move);
+    cv.addEventListener('pointerup', up);
+    cv.addEventListener('lostpointercapture', up);
+    cv.addEventListener('pointerleave', leave);
+    cv.addEventListener('wheel', wheel, { passive: false });
+    cv.addEventListener('contextmenu', noMenu);
+    updHud();
+    return () => {
+      cv.removeEventListener('pointerdown', down);
+      cv.removeEventListener('pointermove', move);
+      cv.removeEventListener('pointerup', up);
+      cv.removeEventListener('lostpointercapture', up);
+      cv.removeEventListener('pointerleave', leave);
+      cv.removeEventListener('wheel', wheel);
+      cv.removeEventListener('contextmenu', noMenu);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (cvRef.current) cvRef.current.style.cursor = baseCursor();
+  }, [tool]);
+  useEffect(() => {
+    if (hudRef.current && !ed.ui.mouse) hudRef.current.textContent = Math.round(zoom * 100) + '%';
+  }, [zoom]);
+
+  return (
+    <section id="stage" ref={wrap} aria-label="Stage">
+      <canvas id="cv" ref={cvRef} />
+      {TOOL_HINT[tool] && <div id="hint">{TOOL_HINT[tool]}</div>}
+      <div id="hud" ref={hudRef} />
+    </section>
+  );
+}

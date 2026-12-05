@@ -1,0 +1,98 @@
+import { useEffect } from 'react';
+import { numAt } from '../core/props';
+import { num } from '../core/util';
+import { ed, type Tool } from '../state/editor';
+import { space } from '../components/stage/Stage';
+import { openFileRef } from '../components/Toolbar';
+import { saveJSON } from '../utils/download';
+
+const TOOL_KEYS: Record<string, Tool> = { v: 'select', r: 'rect', e: 'ellipse', s: 'star', t: 'text', p: 'pen', h: 'hand' };
+
+/** Global keyboard shortcuts. Typing in a field keeps its native keys. */
+export function useKeyboard() {
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement, tag = t.tagName, type = (t as HTMLInputElement).type;
+      const typing = (tag === 'INPUT' && !['checkbox', 'color', 'button', 'range'].includes(type)) || tag === 'TEXTAREA' || tag === 'SELECT';
+      const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      if (ed.ui.exportTab) return; // the modal handles its own keys
+      if (mod && (k === 'z' || k === 'y')) {
+        if (typing && (type === 'text' || tag === 'TEXTAREA')) return;
+        e.preventDefault();
+        if (typing) t.blur();
+        if (k === 'y' || e.shiftKey) ed.redo(); else ed.undo();
+        return;
+      }
+      if (mod && k === 's') { e.preventDefault(); saveJSON(); return; }
+      if (mod && k === 'e') { e.preventDefault(); ed.openExport('json'); return; }
+      if (mod && k === 'o') { e.preventDefault(); openFileRef.current?.(); return; }
+      if (typing) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!e.repeat) { space.held = true; space.used = false; }
+        return;
+      }
+      if (mod && k === 'd') { e.preventDefault(); ed.duplicateLayers(); return; }
+      if (mod && k === 'a') { e.preventDefault(); ed.setSel(ed.doc.layers.filter((l) => l.visible && !l.locked).map((l) => l.id)); return; }
+      if (mod && (e.key === ']' || e.key === '[')) { e.preventDefault(); ed.moveLayers(e.key === ']' ? -1 : 1); return; }
+      if (mod || e.altKey) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        if (ed.ui.selKeys.size) ed.deleteSelectedKeys(); else ed.deleteLayers();
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); }
+        else if (ed.ui.tool !== 'select') ed.setTool('select');
+        else { ed.ui.selKeys.clear(); ed.setSel([]); }
+        return;
+      }
+      if (e.key === 'Enter' && ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); return; }
+      if (e.key === 'F9') { e.preventDefault(); ed.easeSelected('easeInOut'); return; }
+      if (e.key === 'Home') { e.preventDefault(); ed.pauseIfPlaying(); ed.setTime(0); return; }
+      if (e.key === 'End') { e.preventDefault(); ed.pauseIfPlaying(); ed.setTime(ed.doc.duration); return; }
+      if (e.code === 'Comma' || e.code === 'Period') {
+        e.preventDefault();
+        const dir = e.code === 'Comma' ? -1 : 1;
+        if (e.shiftKey) ed.jumpKey(dir); else ed.stepFrame(dir);
+        return;
+      }
+      if (e.key.startsWith('Arrow')) {
+        e.preventDefault();
+        const d = e.shiftKey ? 10 : 1;
+        const dx = e.key === 'ArrowLeft' ? -d : e.key === 'ArrowRight' ? d : 0, dy = e.key === 'ArrowUp' ? -d : e.key === 'ArrowDown' ? d : 0;
+        const ls = ed.selLayers().filter((l) => !l.locked);
+        if (ls.length) {
+          const tt = ed.curT();
+          ed.act(() => {
+            for (const L of ls) {
+              if (dx) ed.setProp(L, 'x', num(numAt(L, 'x', tt) + dx, 1));
+              if (dy) ed.setProp(L, 'y', num(numAt(L, 'y', tt) + dy, 1));
+            }
+          });
+        } else if (dx) ed.stepFrame(dx);
+        return;
+      }
+      if (e.shiftKey && e.code === 'Digit1') return ed.fit();
+      if (e.shiftKey && e.code === 'Digit0') return ed.zoom100();
+      if (e.key === '+' || e.key === '=') return ed.zoomAt(ed.ui.zoom * 1.25);
+      if (e.key === '-' || e.key === '_') return ed.zoomAt(ed.ui.zoom / 1.25);
+      if (e.shiftKey && k === 'r') return ed.toggle('rulers');
+      if (!e.shiftKey && TOOL_KEYS[k]) return ed.setTool(TOOL_KEYS[k]);
+      if (k === 'g') return ed.toggle('grid');
+      if (k === 'k') return ed.keySelected();
+      if (k === 'l') return ed.act(() => ed.setDocProp('loop', !ed.doc.loop));
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || !space.held) return;
+      e.preventDefault();
+      space.held = false;
+      if (!space.used) ed.togglePlay();
+    };
+    const blur = () => { space.held = false; };
+    addEventListener('keydown', down);
+    addEventListener('keyup', up);
+    addEventListener('blur', blur);
+    return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); removeEventListener('blur', blur); };
+  }, []);
+}

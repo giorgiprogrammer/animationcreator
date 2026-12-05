@@ -1,0 +1,101 @@
+import {
+  Download, FilePlus, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
+  SlidersHorizontal, Undo2, ZoomIn, ZoomOut, type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { normalize } from '../core/model';
+import { ed, type Tool } from '../state/editor';
+import { useVersion } from '../state/hooks';
+import { saveJSON } from '../utils/download';
+import { TYPE_ICONS } from './icons';
+import { TextField } from './inspector/fields';
+
+const TOOLS: [Tool, LucideIcon, string][] = [
+  ['select', MousePointer2, 'Select / move (V)'],
+  ['rect', TYPE_ICONS.rect, 'Rectangle (R)'],
+  ['ellipse', TYPE_ICONS.ellipse, 'Ellipse (E)'],
+  ['star', TYPE_ICONS.star, 'Star (S)'],
+  ['text', TYPE_ICONS.text, 'Text (T)'],
+  ['pen', PenTool, 'Pen / path (P)'],
+  ['hand', Hand, 'Hand / pan (H, or hold Space)'],
+];
+
+export const openFileRef: { current: (() => void) | null } = { current: null };
+
+function FileMenu() {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const fileIn = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    openFileRef.current = () => fileIn.current?.click();
+    if (!open) return;
+    const close = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('#file-menu,#file-btn')) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    addEventListener('pointerdown', close);
+    addEventListener('keydown', esc);
+    return () => { removeEventListener('pointerdown', close); removeEventListener('keydown', esc); };
+  }, [open]);
+  const item = (Icon: LucideIcon, label: string, fn: () => void, kbd?: string) => (
+    <button role="menuitem" onClick={() => { setOpen(false); fn(); }}><Icon size={16} />{label}{kbd && <kbd>{kbd}</kbd>}</button>
+  );
+  return (
+    <>
+      <button className="tb" id="file-btn" aria-haspopup="menu" aria-expanded={open}
+        onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPos({ left: r.left, top: r.bottom + 6 }); setOpen(!open); }}>File</button>
+      {open && (
+        <div id="file-menu" className="menu" role="menu" style={pos}>
+          {item(FilePlus, 'New blank scene', ed.newScene)}
+          {item(Play, 'Load demo scene', ed.loadDemo)}
+          <hr />
+          {item(FolderOpen, 'Open JSON…', () => fileIn.current?.click(), 'Ctrl O')}
+          {item(Save, 'Save JSON', saveJSON, 'Ctrl S')}
+          {item(Download, 'Export…', () => ed.openExport('json'), 'Ctrl E')}
+        </div>
+      )}
+      <input ref={fileIn} type="file" accept=".json,application/json" hidden
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          try { ed.replaceDoc(normalize(JSON.parse(await f.text())), `Opened ${f.name}`); }
+          catch (err) { ed.toast('Could not open that file: ' + ((err as Error).message || 'invalid JSON')); }
+        }} />
+    </>
+  );
+}
+
+export function Toolbar() {
+  useVersion();
+  const { ui } = ed;
+  return (
+    <header id="top">
+      <div className="brand"><div className="logo" aria-hidden="true" /><span>Motion Studio</span></div>
+      <FileMenu />
+      <TextField inputId="docname" label="Scene name" value={ed.doc.name} onChange={(v) => ed.setDocProp('name', v)} />
+      <div className="sep" />
+      <div className="tools" role="toolbar" aria-label="Tools">
+        {TOOLS.map(([t, Icon, title]) => (
+          <button key={t} className={'ib' + (ui.tool === t ? ' on' : '')} title={title} aria-label={title} aria-pressed={ui.tool === t} onClick={() => ed.setTool(t)}>
+            <Icon size={16} />
+          </button>
+        ))}
+      </div>
+      <div className="sep" />
+      <button className="ib" disabled={!ed.canUndo} onClick={ed.undo} title="Undo (Ctrl+Z)" aria-label="Undo"><Undo2 size={16} /></button>
+      <button className="ib" disabled={!ed.canRedo} onClick={ed.redo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><Redo2 size={16} /></button>
+      <div className="grow" />
+      <button className={'ib' + (ui.grid ? ' on' : '')} onClick={() => ed.toggle('grid')} title="Toggle grid (G)" aria-label="Toggle grid" aria-pressed={ui.grid}><Grid3x3 size={16} /></button>
+      <button className={'ib' + (ui.rulers ? ' on' : '')} onClick={() => ed.toggle('rulers')} title="Toggle rulers (Shift+R)" aria-label="Toggle rulers" aria-pressed={ui.rulers}><Ruler size={16} /></button>
+      <div className="sep" />
+      <button className="ib" onClick={() => ed.zoomAt(ui.zoom / 1.25)} title="Zoom out (-)" aria-label="Zoom out"><ZoomOut size={16} /></button>
+      <button id="zoom-lbl" onClick={ed.zoom100} title="Zoom to 100% (Shift+0)">{Math.round(ui.zoom * 100)}%</button>
+      <button className="ib" onClick={() => ed.zoomAt(ui.zoom * 1.25)} title="Zoom in (+)" aria-label="Zoom in"><ZoomIn size={16} /></button>
+      <button className="ib" onClick={ed.fit} title="Fit artboard (Shift+1)" aria-label="Fit artboard"><Maximize size={16} /></button>
+      <div className="sep" />
+      <button className={'ib' + (ui.showLayers ? ' on' : '')} onClick={() => ed.toggle('showLayers')} title="Show / hide layers panel" aria-label="Toggle layers panel"><Layers size={16} /></button>
+      <button className={'ib' + (ui.showInsp ? ' on' : '')} onClick={() => ed.toggle('showInsp')} title="Show / hide inspector" aria-label="Toggle inspector"><SlidersHorizontal size={16} /></button>
+      <button className="btn primary" onClick={() => ed.openExport('json')}><Download size={16} />Export</button>
+    </header>
+  );
+}
+

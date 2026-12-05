@@ -1,0 +1,567 @@
+import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, PALETTE } from '../core/model';
+import { animProps, keyAt, valueAt } from '../core/props';
+import type { AnimKey, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
+import { bzOf, EASE_LABEL } from '../core/easing';
+import { clamp, isHex, num, uid } from '../core/util';
+
+export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'hand';
+export type ExportTab = 'json' | 'svg' | 'css' | 'webm';
+export interface KeyEntry { L: Layer; p: AnimKey; k: Keyframe }
+
+export interface UIState {
+  time: number;
+  playing: boolean;
+  tool: Tool;
+  zoom: number;
+  panX: number;
+  panY: number;
+  grid: boolean;
+  rulers: boolean;
+  autoKey: boolean;
+  /** selected layer ids; the last one is the "primary" shown in the inspector */
+  sel: string[];
+  selKeys: Set<string>;
+  expanded: Set<string>;
+  pen: { pts: Pt2[] } | null;
+  hover: Layer | null;
+  marquee: { a: Pt; b: Pt; base: string[] } | null;
+  mouse: Pt | null;
+  showLayers: boolean;
+  showInsp: boolean;
+  exportTab: ExportTab | null;
+  toast: { msg: string; id: number } | null;
+}
+
+const STORE_KEY = 'motion-studio.doc.v1';
+export const RULER = 20;
+
+function loadSaved(): Doc | null {
+  try {
+    const s = localStorage.getItem(STORE_KEY);
+    return s ? normalize(JSON.parse(s)) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Single source of truth: the scene document, editor UI state and undo history.
+ * React components subscribe through hooks (see hooks.ts); the canvas redraws when `viewVersion` changes.
+ */
+class Editor {
+  doc: Doc;
+  ui: UIState;
+  view = { w: 0, h: 0, dpr: 1, fitted: false };
+  /** bumps (batched) on any document/UI change */
+  version = 0;
+  /** bumps on anything that needs a canvas redraw */
+  viewVersion = 0;
+  /** true while the stage is mid-drag: undo is blocked then */
+  dragging = false;
+
+  private past: string[] = [];
+  private future: string[] = [];
+  private pending: string | null = null;
+  private listeners = new Set<() => void>();
+  private timeListeners = new Set<() => void>();
+  private queued = false;
+  private saveTimer = 0;
+  private toastSeq = 0;
+  private lastFrame = -1;
+
+  constructor() {
+    this.doc = loadSaved() ?? demoDoc();
+    const first = this.doc.layers.find((l) => l.name === 'Ball') ?? this.doc.layers[0];
+    let reduce = false;
+    try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { /* old browsers */ }
+    const narrow = window.innerWidth < 820;
+    this.ui = {
+      time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
+      sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)),
+      pen: null, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, toast: null,
+    };
+  }
+
+  /* ---------- subscriptions ---------- */
+  subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
+  subscribeTime = (f: () => void) => { this.timeListeners.add(f); return () => { this.timeListeners.delete(f); }; };
+  changed = () => {
+    this.viewVersion++;
+    if (this.queued) return;
+    this.queued = true;
+    queueMicrotask(() => {
+      this.queued = false;
+      this.version++;
+      this.listeners.forEach((f) => f());
+    });
+  };
+  redraw = () => { this.viewVersion++; };
+  private timeChanged() {
+    this.viewVersion++;
+    this.timeListeners.forEach((f) => f());
+  }
+
+  /* ---------- history ---------- */
+  private snap() { return JSON.stringify(this.doc); }
+  begin = () => { if (this.pending === null) this.pending = this.snap(); };
+  end = () => {
+    if (this.pending === null) return;
+    const s = this.snap();
+    if (s !== this.pending) {
+      this.past.push(this.pending);
+      if (this.past.length > 200) this.past.shift();
+      this.future.length = 0;
+      this.autosave();
+    }
+    this.pending = null;
+    this.changed();
+  };
+  act = (fn: () => void) => { this.begin(); fn(); this.end(); };
+  get canUndo() { return this.past.length > 0; }
+  get canRedo() { return this.future.length > 0; }
+  undo = () => {
+    if (this.dragging) return;
+    this.end();
+    const p = this.past.pop();
+    if (p === undefined) return this.toast('Nothing to undo');
+    this.future.push(this.snap());
+    this.restore(p);
+  };
+  redo = () => {
+    if (this.dragging) return;
+    this.end();
+    const f = this.future.pop();
+    if (f === undefined) return this.toast('Nothing to redo');
+    this.past.push(this.snap());
+    this.restore(f);
+  };
+  private restore(json: string) {
+    this.doc = JSON.parse(json) as Doc;
+    this.pruneSel();
+    this.ui.time = Math.min(this.ui.time, this.doc.duration);
+    this.timeChanged();
+    this.changed();
+    this.autosave();
+  }
+  private autosave() {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(this.doc)); } catch { /* storage full or blocked */ }
+    }, 400);
+  }
+
+  /* ---------- selection ---------- */
+  byId = (id: string) => this.doc.layers.find((l) => l.id === id);
+  selLayers = () => this.ui.sel.map(this.byId).filter((l): l is Layer => !!l);
+  primary = () => {
+    for (let i = this.ui.sel.length - 1; i >= 0; i--) {
+      const L = this.byId(this.ui.sel[i]);
+      if (L) return L;
+    }
+    return null;
+  };
+  keyIndex() {
+    const m = new Map<string, KeyEntry>();
+    for (const L of this.doc.layers)
+      for (const p of Object.keys(L.tracks) as AnimKey[]) for (const k of L.tracks[p]!) m.set(k.id, { L, p, k });
+    return m;
+  }
+  selKeyEntries = () => {
+    const km = this.keyIndex();
+    return [...this.ui.selKeys].map((id) => km.get(id)).filter((e): e is KeyEntry => !!e);
+  };
+  setSel = (ids: string[]) => {
+    this.ui.sel = [...new Set(ids)].filter((id) => this.byId(id));
+    const km = this.keyIndex();
+    for (const id of [...this.ui.selKeys]) {
+      const e = km.get(id);
+      if (!e || !this.ui.sel.includes(e.L.id)) this.ui.selKeys.delete(id);
+    }
+    this.changed();
+  };
+  toggleSel = (id: string) => this.setSel(this.ui.sel.includes(id) ? this.ui.sel.filter((i) => i !== id) : [...this.ui.sel, id]);
+  /** Select keyframes `ids` of layer `lid` (timeline click). */
+  selectKeys = (lid: string, ids: string[], additive: boolean) => {
+    if (!this.ui.sel.includes(lid)) this.setSel(additive ? [...this.ui.sel, lid] : [lid]);
+    const s = this.ui.selKeys;
+    if (additive) {
+      const all = ids.every((id) => s.has(id));
+      ids.forEach((id) => (all ? s.delete(id) : s.add(id)));
+    } else if (!ids.every((id) => s.has(id))) {
+      s.clear();
+      ids.forEach((id) => s.add(id));
+    }
+    this.changed();
+  };
+  clearKeySel = () => { this.ui.selKeys.clear(); this.changed(); };
+  private pruneSel() {
+    this.ui.sel = this.ui.sel.filter((id) => this.byId(id));
+    const km = this.keyIndex();
+    for (const id of [...this.ui.selKeys]) if (!km.has(id)) this.ui.selKeys.delete(id);
+    if (this.ui.hover && !this.doc.layers.includes(this.ui.hover)) this.ui.hover = null;
+  }
+
+  /* ---------- time & playback ---------- */
+  frameT = (t: number) => Math.round(t * this.doc.fps) / this.doc.fps;
+  /** current time snapped down to the frame grid */
+  curT = () => Math.min(this.doc.duration, Math.floor(this.ui.time * this.doc.fps + 1e-6) / this.doc.fps);
+  private checkFrame(force = false) {
+    const f = this.curT();
+    if (force || f !== this.lastFrame) {
+      this.lastFrame = f;
+      this.timeChanged();
+    }
+  }
+  setTime = (t: number) => {
+    this.ui.time = clamp(this.frameT(t), 0, this.doc.duration);
+    this.checkFrame(true);
+  };
+  setPlaying = (p: boolean) => {
+    if (p && !this.doc.loop && this.ui.time >= this.doc.duration - 1e-6) this.ui.time = 0;
+    if (!p) this.ui.time = this.curT();
+    this.ui.playing = p;
+    this.changed();
+    this.checkFrame(true);
+  };
+  togglePlay = () => this.setPlaying(!this.ui.playing);
+  pauseIfPlaying = () => { if (this.ui.playing) this.setPlaying(false); };
+  stepFrame = (n: number) => { this.pauseIfPlaying(); this.setTime(this.curT() + n / this.doc.fps); };
+  private keyTimes() {
+    const ls = this.ui.sel.length ? this.selLayers() : this.doc.layers, s = new Set<number>();
+    for (const L of ls) for (const tr of Object.values(L.tracks)) for (const k of tr!) s.add(num(k.t, 6));
+    return [...s].sort((a, b) => a - b);
+  }
+  jumpKey = (dir: number) => {
+    this.pauseIfPlaying();
+    const t = this.curT(), ts = this.keyTimes(), eps = 0.5 / this.doc.fps;
+    const n = dir < 0 ? [...ts].reverse().find((x) => x < t - eps) : ts.find((x) => x > t + eps);
+    if (n != null) this.setTime(n);
+    else this.toast(dir < 0 ? 'No earlier keyframe' : 'No later keyframe');
+  };
+  /** Starts the playback clock; call once. */
+  start() {
+    let last = performance.now();
+    const loop = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const ui = this.ui;
+      if (ui.playing) {
+        ui.time += dt;
+        if (ui.time >= this.doc.duration) {
+          if (this.doc.loop) ui.time %= this.doc.duration;
+          else { ui.time = this.doc.duration; ui.playing = false; this.changed(); }
+        }
+        this.checkFrame();
+      }
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+
+  /* ---------- keyframes & animated properties ---------- */
+  keyAt = (tr: Keyframe[] | undefined, t: number) => keyAt(tr, t, this.doc.fps);
+  upsertKey(L: Layer, p: AnimKey, t: number, v: PropValue) {
+    const tr = L.tracks[p] ?? (L.tracks[p] = []);
+    const ex = this.keyAt(tr, t);
+    if (ex) { ex.v = v; return ex; }
+    let prev: Keyframe | null = null;
+    for (const k of tr) if (k.t < t) prev = k;
+    const k = K(t, v, prev ? prev.ease : 'easeInOut', prev?.bz ? [...prev.bz] : undefined);
+    tr.push(k);
+    tr.sort((a, b) => a.t - b.t);
+    return k;
+  }
+  /** Writes a keyframe when the property is animated (or auto-key is on), otherwise the static value. */
+  setProp(L: Layer, p: AnimKey, v: PropValue) {
+    if (L.locked) return;
+    const tr = L.tracks[p];
+    if (tr?.length || this.ui.autoKey) {
+      if (!tr?.length) (L.props as unknown as Record<string, PropValue>)[p] = v;
+      this.upsertKey(L, p, this.curT(), v);
+      return;
+    }
+    (L.props as unknown as Record<string, PropValue>)[p] = v;
+  }
+  private removeKey(L: Layer, p: AnimKey, k: Keyframe) {
+    const tr = L.tracks[p];
+    if (!tr) return;
+    const i = tr.indexOf(k);
+    if (i < 0) return;
+    tr.splice(i, 1);
+    this.ui.selKeys.delete(k.id);
+    if (!tr.length) {
+      (L.props as unknown as Record<string, PropValue>)[p] = k.v;
+      delete L.tracks[p];
+    }
+  }
+  private keyNow(L: Layer, p: AnimKey, t: number) {
+    const v = valueAt(L, p, t);
+    if (!L.tracks[p]?.length) (L.props as unknown as Record<string, PropValue>)[p] = v;
+    this.upsertKey(L, p, t, v);
+  }
+  toggleKey = (L: Layer | undefined, p: AnimKey) => {
+    if (!L || L.locked) return;
+    this.act(() => {
+      const t = this.curT(), ex = this.keyAt(L.tracks[p], t);
+      if (ex) this.removeKey(L, p, ex);
+      else this.keyNow(L, p, t);
+    });
+  };
+  /** Add keys at `t` (double-click on a track); defaults to the animated props, else position. */
+  addKeysAt = (L: Layer, props: AnimKey[] | null, t: number) => {
+    if (L.locked) return;
+    const ps = props ?? (animProps(L).length ? animProps(L) : (['x', 'y'] as AnimKey[]));
+    this.act(() => ps.forEach((p) => this.keyNow(L, p, t)));
+  };
+  keySelected = () => {
+    const ls = this.selLayers().filter((l) => !l.locked);
+    if (!ls.length) return this.toast('Select a layer to keyframe');
+    const t = this.curT();
+    this.act(() => {
+      for (const L of ls) {
+        const ps = animProps(L);
+        for (const p of ps.length ? ps : (['x', 'y'] as AnimKey[])) this.keyNow(L, p, t);
+      }
+    });
+    this.toast(`Keyframe set at frame ${Math.round(t * this.doc.fps)}`);
+  };
+  deleteSelectedKeys = () => {
+    const es = this.selKeyEntries();
+    if (!es.length) return;
+    this.act(() => { for (const e of es) if (!e.L.locked) this.removeKey(e.L, e.p, e.k); });
+    this.toast(`Deleted ${es.length} keyframe${es.length > 1 ? 's' : ''}`);
+  };
+  easeSelected = (ease: Ease) => {
+    const es = this.selKeyEntries();
+    if (!es.length) return this.toast('Select keyframes first');
+    this.act(() => { for (const e of es) e.k.ease = ease; });
+    this.toast(`${EASE_LABEL[ease]} applied`);
+  };
+  clearAnim = () => {
+    const t = this.curT();
+    this.act(() => {
+      for (const L of this.selLayers()) {
+        if (L.locked) continue;
+        for (const p of Object.keys(L.tracks) as AnimKey[]) (L.props as unknown as Record<string, PropValue>)[p] = valueAt(L, p, t);
+        L.tracks = {};
+      }
+    });
+    this.ui.selKeys.clear();
+  };
+
+  /** Edits on the selected keyframes (inspector "Keyframe" section). Call inside begin()/end(). */
+  private editKeys(fn: (e: KeyEntry) => void) {
+    for (const e of this.selKeyEntries()) if (!e.L.locked) fn(e);
+    this.changed();
+  }
+  setKeyEase = (ease: Ease) => this.editKeys((e) => {
+    const old = bzOf(e.k);
+    e.k.ease = ease;
+    if (ease === 'bezier') e.k.bz = [...old];
+  });
+  setKeyBz = (i: number, v: number) => this.editKeys((e) => {
+    const bz = [...bzOf(e.k)] as Bz;
+    bz[i] = i % 2 ? clamp(v, -1, 2) : clamp(v, 0, 1);
+    e.k.bz = bz;
+    e.k.ease = 'bezier';
+  });
+  setBzHandle = (h: number, x: number, y: number) => this.editKeys((e) => {
+    const bz = [...bzOf(e.k)] as Bz;
+    bz[h * 2] = x;
+    bz[h * 2 + 1] = y;
+    e.k.bz = bz;
+    e.k.ease = 'bezier';
+  });
+  applyBzPreset = (bz: Bz) => this.act(() => this.editKeys((e) => { e.k.ease = 'bezier'; e.k.bz = [...bz]; }));
+  setKeyValue = (v: PropValue) => {
+    const es = this.selKeyEntries();
+    if (es.length === 1 && !es[0].L.locked) { es[0].k.v = v; this.changed(); }
+  };
+  setKeyFrame = (frame: number) => {
+    const es = this.selKeyEntries();
+    if (es.length !== 1 || es[0].L.locked) return;
+    const e = es[0], tr = e.L.tracks[e.p]!;
+    const t = clamp(Math.round(frame), 0, Math.round(this.doc.duration * this.doc.fps)) / this.doc.fps;
+    for (let i = tr.length - 1; i >= 0; i--)
+      if (tr[i] !== e.k && Math.abs(tr[i].t - t) < 1e-6) { this.ui.selKeys.delete(tr[i].id); tr.splice(i, 1); }
+    e.k.t = t;
+    tr.sort((a, b) => a.t - b.t);
+    this.changed();
+  };
+
+  /* ---------- property edits from the inspector (call inside begin()/end()) ---------- */
+  setAnim = (p: AnimKey, v: PropValue) => { for (const L of this.selLayers()) this.setProp(L, p, v); this.changed(); };
+  setStatic = <Key extends keyof LayerProps>(key: Key, v: LayerProps[Key]) => {
+    for (const L of this.selLayers()) if (!L.locked) L.props[key] = v;
+    this.changed();
+  };
+  renameLayer = (L: Layer, name: string) => { if (!L.locked) { L.name = name.slice(0, 60); this.changed(); } };
+  setDocProp = <Key extends 'name' | 'width' | 'height' | 'background' | 'duration' | 'fps' | 'loop'>(key: Key, v: Doc[Key]) => {
+    const d = this.doc;
+    if (key === 'width') d.width = Math.round(clamp(v as number, 16, 4096));
+    else if (key === 'height') d.height = Math.round(clamp(v as number, 16, 4096));
+    else if (key === 'duration') { d.duration = clamp(num(v as number, 3), 0.5, 120); this.ui.time = Math.min(this.ui.time, d.duration); }
+    else if (key === 'fps') d.fps = FPS_OPTIONS.includes(v as Fps) ? (v as Fps) : 30;
+    else if (key === 'loop') d.loop = !!v;
+    else if (key === 'name') d.name = String(v).slice(0, 80);
+    else if (key === 'background' && isHex(v)) d.background = v;
+    this.changed();
+    this.checkFrame(true);
+  };
+
+  /* ---------- layers ---------- */
+  newName = (type: Layer['type']) => nextName(this.doc, type);
+  nextColor = () => PALETTE[this.doc.layers.length % PALETTE.length];
+  addLayer = (L: Layer) => {
+    this.doc.layers.unshift(L);
+    this.ui.expanded.add(L.id);
+    this.setSel([L.id]);
+  };
+  deleteLayers = () => {
+    const ids = new Set(this.ui.sel);
+    if (!ids.size) return;
+    this.act(() => { this.doc.layers = this.doc.layers.filter((l) => !ids.has(l.id)); });
+    this.setSel([]);
+    this.toast(`Deleted ${ids.size} layer${ids.size > 1 ? 's' : ''} · Ctrl+Z to undo`);
+  };
+  duplicateLayers = () => {
+    const src = this.selLayers();
+    if (!src.length) return;
+    const out: string[] = [];
+    this.act(() => {
+      for (const L of src) {
+        const C = JSON.parse(JSON.stringify(L)) as Layer;
+        C.id = uid();
+        C.name = (L.name + ' copy').slice(0, 60);
+        C.locked = false;
+        for (const p of Object.keys(C.tracks) as AnimKey[])
+          for (const k of C.tracks[p]!) {
+            k.id = uid();
+            if (p === 'x' || p === 'y') k.v = (k.v as number) + 20;
+          }
+        C.props.x += 20;
+        C.props.y += 20;
+        this.doc.layers.splice(this.doc.layers.indexOf(L), 0, C);
+        out.push(C.id);
+        this.ui.expanded.add(C.id);
+      }
+    });
+    this.setSel(out);
+  };
+  /** dir -1 brings the selection forward (towards index 0), +1 sends it back. */
+  moveLayers = (dir: -1 | 1) => {
+    if (!this.ui.sel.length) return;
+    this.act(() => {
+      const arr = this.doc.layers;
+      const idx = this.ui.sel.map((id) => arr.findIndex((l) => l.id === id)).filter((i) => i >= 0).sort((a, b) => (dir < 0 ? a - b : b - a));
+      for (const i of idx) {
+        const j = i + dir;
+        if (j < 0 || j >= arr.length || this.ui.sel.includes(arr[j].id)) continue;
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+    });
+  };
+  moveLayerTo = (id: string, target: string, after: boolean) => {
+    if (id === target) return;
+    this.act(() => {
+      const arr = this.doc.layers, from = arr.findIndex((l) => l.id === id);
+      if (from < 0) return;
+      const [m] = arr.splice(from, 1);
+      const to = arr.findIndex((l) => l.id === target);
+      if (to < 0) { arr.splice(from, 0, m); return; }
+      arr.splice(after ? to + 1 : to, 0, m);
+    });
+  };
+  toggleLayerFlag = (L: Layer, flag: 'visible' | 'locked') => this.act(() => { L[flag] = !L[flag]; });
+  toggleExpanded = (id: string) => {
+    const e = this.ui.expanded;
+    if (e.has(id)) e.delete(id); else e.add(id);
+    this.changed();
+  };
+  toggleExpandAll = () => {
+    const any = this.doc.layers.some((l) => this.ui.expanded.has(l.id));
+    this.ui.expanded = new Set(any ? [] : this.doc.layers.map((l) => l.id));
+    this.changed();
+  };
+
+  /* ---------- whole document ---------- */
+  replaceDoc = (d: Doc, msg: string) => {
+    this.act(() => { this.doc = d; });
+    this.ui.sel = [];
+    this.ui.selKeys.clear();
+    this.ui.expanded = new Set(d.layers.map((l) => l.id));
+    this.ui.time = 0;
+    this.fit();
+    this.checkFrame(true);
+    this.changed();
+    this.toast(msg);
+  };
+  newScene = () => this.replaceDoc(blankDoc(), 'New blank scene · Ctrl+Z brings the old one back');
+  loadDemo = () => this.replaceDoc(demoDoc(), 'Demo scene loaded');
+
+  /* ---------- tools, pen ---------- */
+  setTool = (t: Tool) => {
+    if (this.ui.tool === 'pen' && t !== 'pen' && this.ui.pen) this.finishPen(false);
+    this.ui.tool = t;
+    this.changed();
+  };
+  finishPen = (close: boolean) => {
+    const P = this.ui.pen;
+    this.ui.pen = null;
+    this.redraw();
+    if (!P || P.pts.length < 2) return;
+    const xs = P.pts.map((p) => p[0]), ys = P.pts.map((p) => p[1]);
+    const cx = num((Math.min(...xs) + Math.max(...xs)) / 2, 1), cy = num((Math.min(...ys) + Math.max(...ys)) / 2, 1);
+    const col = this.nextColor();
+    const L = mkLayer('path', {
+      x: cx, y: cy, pts: P.pts.map((p): Pt2 => [num(p[0] - cx), num(p[1] - cy)]), closed: close, smooth: false,
+      fill: col, stroke: close ? '#ffffff' : col, strokeWidth: close ? 0 : 4,
+    }, this.newName('path'));
+    this.act(() => this.addLayer(L));
+  };
+
+  /* ---------- view ---------- */
+  setViewport = (w: number, h: number, dpr: number) => {
+    Object.assign(this.view, { w, h, dpr });
+    if (!this.view.fitted && w > 0 && h > 0) { this.fit(); this.view.fitted = true; }
+    this.redraw();
+  };
+  fit = () => {
+    const { w, h } = this.view;
+    if (!w || !h) return;
+    const pad = this.ui.rulers ? 56 : 36;
+    this.ui.zoom = clamp(Math.min((w - pad * 2) / this.doc.width, (h - pad * 2) / this.doc.height), 0.05, 16);
+    this.ui.panX = (w - this.doc.width * this.ui.zoom) / 2 + (this.ui.rulers ? RULER / 2 : 0);
+    this.ui.panY = (h - this.doc.height * this.ui.zoom) / 2 + (this.ui.rulers ? RULER / 2 : 0);
+    this.changed();
+  };
+  toWorld = (sx: number, sy: number): Pt => ({ x: (sx - this.ui.panX) / this.ui.zoom, y: (sy - this.ui.panY) / this.ui.zoom });
+  toScreen = (x: number, y: number): Pt => ({ x: x * this.ui.zoom + this.ui.panX, y: y * this.ui.zoom + this.ui.panY });
+  zoomAt = (z: number, sx = this.view.w / 2, sy = this.view.h / 2) => {
+    z = clamp(z, 0.05, 16);
+    const w = this.toWorld(sx, sy);
+    this.ui.zoom = z;
+    this.ui.panX = sx - w.x * z;
+    this.ui.panY = sy - w.y * z;
+    this.changed();
+  };
+  zoom100 = () => {
+    this.zoomAt(1);
+    const a = this.toScreen(this.doc.width / 2, this.doc.height / 2);
+    this.ui.panX += this.view.w / 2 - a.x;
+    this.ui.panY += this.view.h / 2 - a.y;
+    this.changed();
+  };
+  toggle = (key: 'grid' | 'rulers' | 'autoKey' | 'showLayers' | 'showInsp') => {
+    this.ui[key] = !this.ui[key];
+    this.changed();
+    if (key === 'autoKey') this.toast(this.ui.autoKey ? 'Auto-key on: every change writes a keyframe' : 'Auto-key off');
+  };
+
+  /* ---------- overlays ---------- */
+  toast = (msg: string) => { this.ui.toast = { msg, id: ++this.toastSeq }; this.changed(); };
+  openExport = (tab: ExportTab = 'json') => { this.ui.exportTab = tab; this.changed(); };
+  closeExport = () => { this.ui.exportTab = null; this.changed(); };
+}
+
+export const ed = new Editor();

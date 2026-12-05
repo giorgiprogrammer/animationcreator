@@ -1,0 +1,159 @@
+import { isEase } from './easing';
+import { PROPS } from './props';
+import type { Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
+import { clamp, isHex, uid } from './util';
+
+export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path'];
+export const TYPE_NAME: Record<LayerType, string> = { rect: 'Rectangle', ellipse: 'Ellipse', star: 'Star', text: 'Text', path: 'Path' };
+export const PALETTE = ['#5b8cff', '#ff6b6b', '#f2c14e', '#3ddc97', '#b06bff', '#ff9f5b', '#4fd1e8'];
+export const FPS_OPTIONS: Fps[] = [24, 30, 60];
+
+export function baseProps(type: LayerType): LayerProps {
+  const b: LayerProps = {
+    x: 480, y: 270, rotation: 0, scaleX: 1, scaleY: 1, opacity: 1,
+    fill: '#5b8cff', stroke: '#ffffff', strokeWidth: 0, w: 120, h: 120,
+    radius: 0, points: 5, inner: 0.45,
+    text: 'Text', fontSize: 48, fontWeight: 700, fontFamily: 'Inter',
+    pts: [], closed: false, smooth: false,
+  };
+  if (type === 'rect') b.radius = 12;
+  if (type === 'star') b.fill = '#f2c14e';
+  if (type === 'text') b.fill = '#ffffff';
+  if (type === 'path') Object.assign(b, { fill: '#ff6b8b', stroke: '#ff6b8b', strokeWidth: 4 });
+  return b;
+}
+
+export function nextName(doc: Doc | null, type: LayerType) {
+  const base = TYPE_NAME[type], names = new Set(doc ? doc.layers.map((l) => l.name) : []);
+  let n = 1;
+  while (names.has(`${base} ${n}`)) n++;
+  return `${base} ${n}`;
+}
+
+export const mkLayer = (type: LayerType, props: Partial<LayerProps>, name: string): Layer => ({
+  id: uid(), name, type, visible: true, locked: false, props: { ...baseProps(type), ...props }, tracks: {},
+});
+
+export const K = (t: number, v: PropValue, ease: Ease = 'easeInOut', bz?: Bz): Keyframe => {
+  const k: Keyframe = { id: uid(), t, v, ease };
+  if (bz) k.bz = bz;
+  return k;
+};
+
+export function demoDoc(): Doc {
+  const backOut: Bz = [0.34, 1.56, 0.64, 1];
+  const title = mkLayer('text', { x: 480, y: 92, text: 'Motion Studio', fontSize: 56, fontWeight: 800 }, 'Title');
+  title.tracks.y = [K(0, 136, 'bezier', backOut), K(0.9, 92, 'linear')];
+  title.tracks.opacity = [K(0, 0, 'easeOut'), K(0.7, 1, 'linear'), K(3.4, 1, 'easeIn'), K(4, 0, 'linear')];
+
+  const wavePts: Pt2[] = [];
+  for (let i = 0; i <= 8; i++) wavePts.push([-150 + i * 37.5, Math.round(Math.sin((i * Math.PI) / 2) * 14)]);
+  const wave = mkLayer('path', { x: 480, y: 158, pts: wavePts, smooth: true, stroke: '#ff6b8b', fill: '#ff6b8b', strokeWidth: 5 }, 'Wave');
+  wave.tracks.scaleX = [K(0, 0, 'bezier', [0.16, 1, 0.3, 1]), K(1.1, 1, 'linear'), K(3.4, 1, 'easeIn'), K(4, 0, 'linear')];
+
+  const ball = mkLayer('ellipse', { x: 320, y: 250, w: 84, h: 84, fill: '#ff6b6b' }, 'Ball');
+  const shadow = mkLayer('ellipse', { x: 320, y: 474, w: 92, h: 12, fill: '#000000', opacity: 0.35 }, 'Shadow');
+  ball.tracks.x = [K(0, 320), K(2, 640), K(4, 320, 'linear')];
+  shadow.tracks.x = [K(0, 320), K(2, 640), K(4, 320, 'linear')];
+  const by: Keyframe[] = [], bsx: Keyframe[] = [], bsy: Keyframe[] = [], ssx: Keyframe[] = [], sop: Keyframe[] = [];
+  for (let i = 0; i < 4; i++) {
+    const f = i + 0.5;
+    by.push(K(i, 250, 'easeIn'), K(f, 438, 'easeOut'));
+    bsx.push(K(f - 0.1, 1, 'easeIn'), K(f, 1.28, 'easeOut'), K(f + 0.1, 1, 'easeInOut'));
+    bsy.push(K(f - 0.1, 1, 'easeIn'), K(f, 0.72, 'easeOut'), K(f + 0.1, 1, 'easeInOut'));
+    ssx.push(K(i, 0.55, 'easeIn'), K(f, 1.05, 'easeOut'));
+    sop.push(K(i, 0.14, 'easeIn'), K(f, 0.42, 'easeOut'));
+  }
+  by.push(K(4, 250, 'linear'));
+  ssx.push(K(4, 0.55, 'linear'));
+  sop.push(K(4, 0.14, 'linear'));
+  Object.assign(ball.tracks, { y: by, scaleX: bsx, scaleY: bsy });
+  Object.assign(shadow.tracks, { scaleX: ssx, opacity: sop });
+
+  const star = mkLayer('star', { x: 792, y: 330, w: 140, h: 140, fill: '#f2c14e' }, 'Star');
+  star.tracks.rotation = [0, 1, 2, 3, 4].map((t) => K(t, t * 72, 'bezier', backOut));
+
+  const sq = mkLayer('rect', { x: 168, y: 330, w: 110, h: 110, radius: 22, fill: '#5b8cff' }, 'Square');
+  sq.tracks.rotation = [K(0, 0), K(2, 180), K(4, 360, 'linear')];
+  sq.tracks.fill = [K(0, '#5b8cff'), K(2, '#b06bff'), K(4, '#5b8cff', 'linear')];
+
+  const floor = mkLayer('rect', { x: 480, y: 483, w: 760, h: 6, radius: 3, fill: '#262b36' }, 'Floor');
+
+  return {
+    version: 1, name: 'Bouncing intro', width: 960, height: 540, background: '#11141a',
+    duration: 4, fps: 30, loop: true, layers: [title, wave, ball, shadow, star, sq, floor],
+  };
+}
+
+export const blankDoc = (): Doc => ({
+  version: 1, name: 'Untitled scene', width: 960, height: 540, background: '#11141a', duration: 4, fps: 30, loop: true, layers: [],
+});
+
+/** Validate and repair anything that claims to be a scene (imported JSON, localStorage). */
+export function normalize(input: unknown): Doc {
+  const d = input as Record<string, unknown> | null;
+  if (!d || typeof d !== 'object' || !Array.isArray(d.layers)) throw new Error('This file is not a Motion Studio scene.');
+  const fps = +(d.fps as number);
+  const o: Doc = {
+    version: 1,
+    name: String(d.name || 'Imported scene').slice(0, 80),
+    width: Math.round(clamp(+(d.width as number) || 960, 16, 4096)),
+    height: Math.round(clamp(+(d.height as number) || 540, 16, 4096)),
+    background: isHex(d.background) ? d.background : '#11141a',
+    duration: clamp(+(d.duration as number) || 4, 0.5, 120),
+    fps: (FPS_OPTIONS as number[]).includes(fps) ? (fps as Fps) : 30,
+    loop: d.loop !== false,
+    layers: [],
+  };
+  const seen = new Set<string>();
+  const fresh = (id: unknown) => {
+    let s = String(id || '');
+    if (!s || seen.has(s)) s = uid();
+    seen.add(s);
+    return s;
+  };
+  for (const raw of d.layers as Record<string, unknown>[]) {
+    if (!raw || !TYPES.includes(raw.type as LayerType)) continue;
+    const type = raw.type as LayerType;
+    const base = baseProps(type);
+    const props = { ...base } as LayerProps;
+    const src = (raw.props || {}) as Record<string, unknown>;
+    for (const key of Object.keys(base) as (keyof LayerProps)[]) {
+      const v = src[key];
+      if (v === undefined) continue;
+      const bv = base[key];
+      const out = props as unknown as Record<string, unknown>;
+      if (typeof bv === 'number') out[key] = isFinite(+(v as number)) ? +(v as number) : bv;
+      else if (typeof bv === 'boolean') out[key] = !!v;
+      else if (key === 'pts')
+        out.pts = Array.isArray(v) ? v.filter((p) => Array.isArray(p) && p.length >= 2).map((p) => [+p[0] || 0, +p[1] || 0]) : [];
+      else if (key === 'fill' || key === 'stroke') out[key] = isHex(v) ? v.toLowerCase() : bv;
+      else out[key] = String(v);
+    }
+    const L: Layer = {
+      id: fresh(raw.id), name: String(raw.name || TYPE_NAME[type]).slice(0, 60), type,
+      visible: raw.visible !== false, locked: !!raw.locked, props, tracks: {},
+    };
+    const tracks = (raw.tracks || {}) as Record<string, unknown>;
+    for (const p of PROPS) {
+      const tr = tracks[p.k];
+      if (!Array.isArray(tr)) continue;
+      const keys = (tr as Record<string, unknown>[])
+        .filter((k) => k && isFinite(+(k.t as number)))
+        .map((k) => {
+          const kf: Keyframe = {
+            id: fresh(k.id),
+            t: Math.max(0, +(k.t as number)),
+            v: p.color ? (isHex(k.v) ? k.v.toLowerCase() : '#ffffff') : isFinite(+(k.v as number)) ? +(k.v as number) : 0,
+            ease: isEase(k.ease) ? k.ease : 'linear',
+          };
+          if (Array.isArray(k.bz) && k.bz.length === 4 && k.bz.every((n) => isFinite(+n))) kf.bz = k.bz.map(Number) as Bz;
+          return kf;
+        })
+        .sort((a, b) => a.t - b.t);
+      if (keys.length) L.tracks[p.k] = keys;
+    }
+    o.layers.push(L);
+  }
+  return o;
+}

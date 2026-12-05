@@ -1,0 +1,84 @@
+export type LayerType = 'rect' | 'ellipse' | 'star' | 'text' | 'path';
+export type Ease = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'bezier' | 'hold';
+export type Bz = [number, number, number, number];
+export type AnimKey = 'x' | 'y' | 'rotation' | 'scaleX' | 'scaleY' | 'opacity' | 'fill';
+export type PropValue = number | string;
+export type Fps = 24 | 30 | 60;
+export type Pt2 = [number, number];
+
+export interface Keyframe {
+  id: string;
+  /** time in seconds */
+  t: number;
+  v: PropValue;
+  /** easing of the segment that starts at this keyframe */
+  ease: Ease;
+  bz?: Bz;
+}
+
+/** Every layer carries the full prop set; each type uses the fields that apply to it. */
+export interface LayerProps {
+  x: number;
+  y: number;
+  rotation: number;
+  scaleX: number;
+  scaleY: number;
+  opacity: number;
+  fill: string;
+  stroke: string;
+  strokeWidth: number;
+  w: number;
+  h: number;
+  radius: number;
+  points: number;
+  inner: number;
+  text: string;
+  fontSize: number;
+  fontWeight: number;
+  fontFamily: string;
+  pts: Pt2[];
+  closed: boolean;
+  smooth: boolean;
+}
+
+export type Tracks = Partial<Record<AnimKey, Keyframe[]>>;
+
+export interface Layer {
+  id: string;
+  name: string;
+  type: LayerType;
+  visible: boolean;
+  locked: boolean;
+  props: LayerProps;
+  tracks: Tracks;
+}
+
+export interface Doc {
+  version: 1;
+  name: string;
+  width: number;
+  height: number;
+  background: string;
+  /** seconds */
+  duration: number;
+  fps: Fps;
+  loop: boolean;
+  /** index 0 is the top-most layer */
+  layers: Layer[];
+}
+
+/** Evaluated animatable values of a layer at one moment. */
+export interface LayerState {
+  x: number;
+  y: number;
+  rotation: number;
+  scaleX: number;
+  scaleY: number;
+  opacity: number;
+  fill: string;
+}
+
+export interface Pt {
+  x: number;
+  y: number;
+}

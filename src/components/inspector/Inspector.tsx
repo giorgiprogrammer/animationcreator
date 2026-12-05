@@ -1,0 +1,203 @@
+import { Copy, Diamond, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { BZ_PRESETS, bzOf, EASE_LABEL } from '../../core/easing';
+import { FPS_OPTIONS, TYPE_NAME } from '../../core/model';
+import { hasAnim, PMAP, valueAt } from '../../core/props';
+import type { AnimKey, Ease, Fps, Layer } from '../../core/types';
+import { ed, type KeyEntry } from '../../state/editor';
+import { useFrameTime, useVersion } from '../../state/hooks';
+import { TypeIcon } from '../icons';
+import { CurveEditor } from './CurveEditor';
+import { Check, ColorField, KeyButton, NumField, SelectField, TextField } from './fields';
+
+function AnimField({ L, p, t }: { L: Layer; p: AnimKey; t: number }) {
+  const P = PMAP[p], v = valueAt(L, p, t), dis = L.locked;
+  const kb = <KeyButton L={L} p={p} />;
+  return P.color ? (
+    <ColorField label={P.label} value={String(v)} disabled={dis} onChange={(c) => ed.setAnim(p, c)} after={kb} />
+  ) : (
+    <NumField label={P.label} value={v as number} mult={P.mult} dec={P.dec} step={P.step} unit={P.unit} min={P.min} max={P.max}
+      disabled={dis} onChange={(n) => ed.setAnim(p, n)} after={kb} />
+  );
+}
+
+function SceneInspector() {
+  const d = ed.doc;
+  return (
+    <>
+      <section className="sec">
+        <h4>Scene</h4>
+        <div className="fw"><span className="cap">Name</span><div className="fld"><TextField label="Scene name" value={d.name} onChange={(v) => ed.setDocProp('name', v)} /></div></div>
+        <div className="g2">
+          <NumField label="Width" value={d.width} dec={0} min={16} max={4096} int lazy onChange={(v) => ed.setDocProp('width', v)} />
+          <NumField label="Height" value={d.height} dec={0} min={16} max={4096} int lazy onChange={(v) => ed.setDocProp('height', v)} />
+        </div>
+        <ColorField label="Background" value={d.background} onChange={(v) => ed.setDocProp('background', v)} />
+        <div className="g2">
+          <NumField label="Length" value={d.duration} step={0.5} unit="s" min={0.5} max={120} lazy onChange={(v) => ed.setDocProp('duration', v)} />
+          <SelectField<Fps> label="FPS" value={d.fps} options={FPS_OPTIONS.map((f) => [f, String(f)])} onChange={(v) => ed.setDocProp('fps', v)} />
+        </div>
+        <Check label="Loop playback" checked={d.loop} onChange={(v) => ed.setDocProp('loop', v)} />
+        <p className="note">Select a layer on the stage or in the Layers panel to edit it. Nothing selected shows these scene settings.</p>
+      </section>
+      <section className="sec tips">
+        <h4>Shortcuts</h4>
+        <dl>
+          {[
+            ['V R E S T P H', 'Select, rectangle, ellipse, star, text, pen, hand'],
+            ['Space', 'Play / pause · hold and drag to pan'],
+            ['K', 'Keyframe selected layers'],
+            [', .', 'Step one frame · Shift jumps keyframes'],
+            ['Del', 'Delete selected keys, else layers'],
+            ['Ctrl Z / ⇧Z', 'Undo / redo'],
+            ['Ctrl D', 'Duplicate layer'],
+            ['F9', 'Ease in-out on selected keys'],
+            ['Ctrl wheel', 'Zoom · wheel pans'],
+            ['⇧1 ⇧0', 'Fit artboard / 100%'],
+          ].map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd>{v}</dd></div>)}
+        </dl>
+      </section>
+    </>
+  );
+}
+
+function ShapeFields({ L }: { L: Layer }) {
+  const P = L.props, dis = L.locked;
+  const wh = (
+    <div className="g2">
+      <NumField label="W" value={P.w} dec={1} min={1} disabled={dis} onChange={(v) => ed.setStatic('w', v)} />
+      <NumField label="H" value={P.h} dec={1} min={1} disabled={dis} onChange={(v) => ed.setStatic('h', v)} />
+    </div>
+  );
+  switch (L.type) {
+    case 'rect':
+      return <>{wh}<NumField label="Corner radius" value={P.radius} dec={1} min={0} disabled={dis} onChange={(v) => ed.setStatic('radius', v)} /></>;
+    case 'ellipse':
+      return wh;
+    case 'star':
+      return (
+        <>
+          {wh}
+          <div className="g2">
+            <NumField label="Points" value={P.points} dec={0} min={3} max={32} int disabled={dis} onChange={(v) => ed.setStatic('points', v)} />
+            <NumField label="Inner" value={P.inner} mult={100} dec={0} unit="%" min={0.05} max={1} disabled={dis} onChange={(v) => ed.setStatic('inner', v)} />
+          </div>
+        </>
+      );
+    case 'text':
+      return (
+        <>
+          <TextField multiline className="ta" label="Text content" value={P.text} disabled={dis} onChange={(v) => ed.setStatic('text', v)} />
+          <div className="g2">
+            <NumField label="Size" value={P.fontSize} dec={0} min={4} max={800} disabled={dis} onChange={(v) => ed.setStatic('fontSize', v)} />
+            <SelectField<number> label="Weight" value={P.fontWeight} disabled={dis} onChange={(v) => ed.setStatic('fontWeight', v)}
+              options={[[400, 'Regular'], [500, 'Medium'], [600, 'Semibold'], [700, 'Bold'], [800, 'Black']]} />
+          </div>
+          <SelectField<string> label="Font" value={P.fontFamily} disabled={dis} onChange={(v) => ed.setStatic('fontFamily', v)}
+            options={[['Inter', 'Inter'], ['JetBrains Mono', 'JetBrains Mono'], ['Georgia', 'Georgia'], ['system-ui', 'System UI']]} />
+        </>
+      );
+    case 'path':
+      return (
+        <>
+          <div className="g2">
+            <Check label="Closed" checked={P.closed} disabled={dis} onChange={(v) => ed.setStatic('closed', v)} />
+            <Check label="Smooth" checked={P.smooth} disabled={dis} onChange={(v) => ed.setStatic('smooth', v)} />
+          </div>
+          <p className="note">{P.pts.length} points. Scale and rotate it with the handles, or draw a new one with the pen (P).</p>
+        </>
+      );
+  }
+}
+
+function KeySection({ es }: { es: KeyEntry[] }) {
+  const e = es[0], P = PMAP[e.p], one = es.length === 1, dis = e.L.locked, bz = bzOf(e.k);
+  return (
+    <section className="sec">
+      <h4><Diamond size={12} /> {one ? `Keyframe · ${e.L.name} · ${P.label}` : `${es.length} keyframes selected`}</h4>
+      {one && (
+        <>
+          <div className="g2">
+            <NumField label="Frame" value={Math.round(e.k.t * ed.doc.fps)} dec={0} min={0} int lazy disabled={dis} onChange={(v) => ed.setKeyFrame(v)} />
+            {!P.color && (
+              <NumField label="Value" value={e.k.v as number} mult={P.mult} dec={P.dec} unit={P.unit} min={P.min} max={P.max} disabled={dis}
+                onChange={(v) => ed.setKeyValue(v)} />
+            )}
+          </div>
+          {P.color && <ColorField label="Value" value={String(e.k.v)} disabled={dis} onChange={(v) => ed.setKeyValue(v)} />}
+        </>
+      )}
+      <div className="row">
+        <span className="lbl">Easing to next key</span>
+        <div className="fld">
+          <select value={e.k.ease} disabled={dis} aria-label="Easing" onChange={(ev) => ed.act(() => ed.setKeyEase(ev.target.value as Ease))}>
+            {(Object.keys(EASE_LABEL) as Ease[]).map((k) => <option key={k} value={k}>{EASE_LABEL[k]}</option>)}
+          </select>
+        </div>
+      </div>
+      <CurveEditor k={e.k} disabled={dis} />
+      <div className="g4">
+        {['x1', 'y1', 'x2', 'y2'].map((n, i) => (
+          <NumField key={n} label={n} value={bz[i]} step={0.01} dec={3} disabled={dis} onChange={(v) => ed.setKeyBz(i, v)} />
+        ))}
+      </div>
+      <div className="chips">
+        {BZ_PRESETS.map(([n, b]) => <button key={n} type="button" className="chip" disabled={dis} onClick={() => ed.applyBzPreset(b)}>{n}</button>)}
+      </div>
+      <button type="button" className="btn danger full" disabled={dis} onClick={ed.deleteSelectedKeys}>
+        <Trash2 size={14} /> Delete keyframe{one ? '' : 's'}
+      </button>
+    </section>
+  );
+}
+
+function LayerInspector({ L, t }: { L: Layer; t: number }) {
+  const n = ed.ui.sel.length, es = ed.selKeyEntries(), dis = L.locked;
+  return (
+    <>
+      <section className="sec">
+        <div className="lhead"><TypeIcon type={L.type} /><TextField label="Layer name" value={L.name} disabled={dis} onChange={(v) => ed.renameLayer(L, v)} /></div>
+        {n > 1 && <p className="note">{n} layers selected · edits apply to all of them, values shown for “{L.name}”.</p>}
+        {dis && <p className="note">This layer is locked. Unlock it in the Layers panel to edit.</p>}
+      </section>
+      <section className="sec">
+        <h4>Transform</h4>
+        <div className="g2"><AnimField L={L} p="x" t={t} /><AnimField L={L} p="y" t={t} /></div>
+        <div className="g2"><AnimField L={L} p="scaleX" t={t} /><AnimField L={L} p="scaleY" t={t} /></div>
+        <div className="g2"><AnimField L={L} p="rotation" t={t} /><AnimField L={L} p="opacity" t={t} /></div>
+      </section>
+      <section className="sec">
+        <h4>Appearance</h4>
+        <AnimField L={L} p="fill" t={t} />
+        <div className="g2">
+          <ColorField label="Stroke" value={L.props.stroke} disabled={dis} onChange={(v) => ed.setStatic('stroke', v)} />
+          <NumField label="Width" value={L.props.strokeWidth} dec={1} min={0} max={200} disabled={dis} onChange={(v) => ed.setStatic('strokeWidth', v)} />
+        </div>
+      </section>
+      <section className="sec"><h4>{TYPE_NAME[L.type]}</h4><ShapeFields L={L} /></section>
+      {es.length > 0 && <KeySection es={es} />}
+      <section className="sec">
+        <div className="btnrow">
+          <button type="button" className="btn" disabled={dis} onClick={ed.keySelected}><Diamond size={14} /> Key now</button>
+          <button type="button" className="btn" onClick={ed.duplicateLayers}><Copy size={14} /> Duplicate</button>
+          <button type="button" className="btn" disabled={dis || !hasAnim(L)} onClick={ed.clearAnim}>Clear animation</button>
+          <button type="button" className="btn danger" onClick={ed.deleteLayers}><Trash2 size={14} /> Delete</button>
+        </div>
+        <p className="note">◆ next to a property sets or removes a keyframe at the playhead. Once a property has keys, every edit to it writes a key.</p>
+      </section>
+    </>
+  );
+}
+
+export function Inspector() {
+  useVersion();
+  const t = useFrameTime();
+  const L = ed.primary();
+  return (
+    <aside id="insp" className="panel" aria-label="Inspector">
+      <div className="ph"><SlidersHorizontal size={15} /> Inspector</div>
+      <div id="insp-body" className="scroll-y">
+        {L ? <LayerInspector key={L.id} L={L} t={t} /> : <SceneInspector />}
+      </div>
+    </aside>
+  );
+}
