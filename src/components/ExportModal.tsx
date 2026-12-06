@@ -8,9 +8,10 @@ import { canMp4, exportGif, exportMp4, outSize, type GifSettings } from '../core
 import { ed, type ExportTab } from '../state/editor';
 import { useVersion } from '../state/hooks';
 import { slugify } from '../core/util';
+import { GameTab } from './GameExport';
 import { copyText, downloadFile, sceneFileBase } from '../utils/download';
 
-const TABS: [ExportTab, string][] = [['json', 'JSON data'], ['svg', 'Animated SVG'], ['css', 'CSS keyframes'], ['video', 'Video · MP4 · GIF']];
+const TABS: [ExportTab, string][] = [['json', 'JSON data'], ['svg', 'Animated SVG'], ['css', 'CSS keyframes'], ['video', 'Video · MP4 · GIF'], ['game', 'Game · Sprite sheet']];
 
 function CodePane({ desc, code, file, mime }: { desc: string; code: string; file: string; mime: string }) {
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -212,6 +213,7 @@ export function ExportModal() {
             </>
           )}
           {tab === 'video' && <VideoTab />}
+          {tab === 'game' && <GameTab />}
         </div>
       </div>
     </div>

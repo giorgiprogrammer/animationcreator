@@ -1,6 +1,6 @@
 import {
   Brush, ClipboardPaste, Copy, Download, FilePlus, Film, Scissors, ImagePlus, MonitorPlay, Music, Video, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
-  SlidersHorizontal, Undo2, ZoomIn, ZoomOut, Package, Bone, WandSparkles, CircleHelp, type LucideIcon,
+  SlidersHorizontal, Undo2, ZoomIn, ZoomOut, Package, Bone, WandSparkles, CircleHelp, Gamepad2, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ed, type Tool } from '../state/editor';
@@ -73,6 +73,7 @@ function FileMenu() {
           <hr />
           {item(Download, 'Export…', () => ed.openExport('json'), 'Ctrl E')}
           {item(Film, 'Export video (MP4, GIF)…', () => ed.openExport('video'))}
+          {item(Gamepad2, 'Export for games (sprite sheets, Unity)…', () => ed.openExport('game'))}
         </div>
       )}
       <input ref={fileIn} type="file" accept=".json,application/json" hidden

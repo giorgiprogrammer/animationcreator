@@ -40,7 +40,7 @@ function helpLang(): 'ka' | 'en' {
 
 /** Onion skin: ghosts of the moments around the playhead; mode 'keys' = the neighbouring keyframes, a number = every n frames. */
 export interface OnionOpts { on: boolean; mode: 'keys' | number; count: number }
-export type ExportTab = 'json' | 'svg' | 'css' | 'video';
+export type ExportTab = 'json' | 'svg' | 'css' | 'video' | 'game';
 export interface KeyEntry { L: Layer; p: AnimKey; k: Keyframe }
 
 export interface UIState {

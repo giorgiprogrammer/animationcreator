@@ -373,7 +373,16 @@ export const TOPICS: Topic[] = [
         t('**WebM:** ვიდეო, რომელიც რეალურ დროში იწერება.', '**WebM:** a video recorded in real time.'),
         t('**SVG:** ანიმაცია ვებგვერდისთვის, ნებისმიერ ზომაზე მკვეთრი.', '**SVG:** an animation for web pages, sharp at any size.'),
         t('**JSON:** პროექტის ფაილი, რომ მერე გახსნა და გააგრძელო.', '**JSON:** the project file, to open and continue later.'),
+        t('**Game · Sprite sheet:** თამაშისთვის (Unity, Godot, Phaser…). იხ. ქვემოთ.', '**Game · Sprite sheet:** for games (Unity, Godot, Phaser…). See below.'),
       ] },
+      { k: 'h', t: t('ანიმაცია თამაშისთვის (Unity და სხვა)', 'Animations for a game (Unity and others)') },
+      { k: 'steps', items: [
+        t('ყოველი მოძრაობა ცალკე **სცენაში** გააკეთე: idle, walk, run, attack… პერსონაჟი ყველა სცენაში ერთ ადგილას იყოს. ([[Ctrl+C]] / [[Ctrl+V]] სცენებს შორის იმავე ადგილას სვამს.)', 'Make each move in its own **scene**: idle, walk, run, attack… with the character in the same place in each. ([[Ctrl+C]] / [[Ctrl+V]] between scenes keeps the place.)'),
+        t('ფონი დამალე (თვალი Layers-ში): ყველაფერი, რაც ჩანს, კადრში მოხვდება. სცენის ფერი და კამერა არ ითვლება.', 'Hide the background (the eye in Layers): everything visible goes into the frames. The stage colour and the camera are left out.'),
+        t('**Export › Game · Sprite sheet**: მონიშნე სცენები, დაარქვი სახელები (walk, attack), აირჩიე Loop, FPS და ზომა, დააჭირე **Make sprite sheets**, მერე **Download**.', '**Export › Game · Sprite sheet**: tick the scenes, name them (walk, attack), set Loop, FPS and size, press **Make sprite sheets**, then **Download**.'),
+        t('**Unity:** გახსენი ZIP და საქაღალდე Unity-ის Project ფანჯარაში გადაათრიე. თან მოყოლილი სკრიპტი თვითონ შექმნის sprite-ებს, ანიმაციებს, Animator Controller-ს და prefab-ს. prefab სცენაზე გადაათრიე და Play.', '**Unity:** unzip and drag the folder into Unity’s Project window. The script that comes with it makes the sprites, animations, an Animator Controller and a prefab by itself. Drag the prefab into the scene and press Play.'),
+      ] },
+      { k: 'tip', t: t('Godot-ის, Phaser-ის და სხვა ძრავების ინსტრუქცია ZIP-ის README.txt-შია. ყველა კადრი ერთი ზომისაა და ბადეში დგას, ამიტომ ნებისმიერი ძრავი ჭრის კადრის ზომით.', 'Steps for Godot, Phaser and other engines are in README.txt in the ZIP. Every frame has one size in a plain grid, so any engine can cut it by cell size.') },
     ],
   },
   {
