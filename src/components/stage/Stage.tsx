@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { steady, type Sample } from '../../core/brush';
 import { BrushBar } from './BrushBar';
 import { BoneBar } from './BoneBar';
+import { WandBar } from './WandBar';
 import { boneAt } from './bonesView';
 import { meshHover, meshPtAt } from './meshView';
 import { meshRect } from '../../core/warp';
@@ -327,6 +328,7 @@ export function Stage() {
       cv.setPointerCapture(e.pointerId);
       const tool = ed.ui.tool;
       if (tool === 'pen') return penClick(w, s);
+      if (tool === 'wand') return ed.wandClick(w, e.shiftKey ? 'add' : e.altKey ? 'sub' : 'new');
       if (tool === 'brush') {
         ed.pauseIfPlaying();
         if (e.altKey || ed.ui.brush.erase) {
@@ -815,6 +817,7 @@ export function Stage() {
       <div id="hud" ref={hudRef} />
       {tool === 'brush' && <BrushBar />}
       {tool === 'bone' && <BoneBar />}
+      {tool === 'wand' && <WandBar />}
       {dropping && <div id="dropzone">Drop pictures to add them as image layers</div>}
     </section>
   );

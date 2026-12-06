@@ -19,7 +19,7 @@ const nativeClipboard = (e: ClipboardEvent) => {
   return !!s && !s.isCollapsed && String(s).trim() !== '';
 };
 
-const TOOL_KEYS: Record<string, Tool> = { v: 'select', r: 'rect', e: 'ellipse', s: 'star', t: 'text', p: 'pen', b: 'brush', j: 'bone', h: 'hand' };
+const TOOL_KEYS: Record<string, Tool> = { v: 'select', r: 'rect', e: 'ellipse', s: 'star', t: 'text', p: 'pen', q: 'wand', b: 'brush', j: 'bone', h: 'hand' };
 
 /** Global keyboard shortcuts. Typing in a field keeps its native keys. */
 export function useKeyboard() {

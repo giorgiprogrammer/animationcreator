@@ -2,13 +2,15 @@ import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, normal
 import { transOf } from '../core/program';
 import { strokeOutline, type Sample } from '../core/brush';
 import { onAssetChange, getAsset } from '../core/assets';
+import { fillRegion } from '../core/fill';
+import { growMask, maskCount, maskOutline, pixelsOf, shownMask, solidPiece, wandSelect, type Mask } from '../core/wand';
 import { characterDoc } from '../core/demoCharacter';
 import { clipAssetsReady, cloneLayers, makeClip, type Clip, type KeyItem } from '../core/clipboard';
 import { bendThrough, bez, curveSeg, paramAt, posEnds, smoothHandles, splitCurve, type PosSeg, type Sp } from '../core/motion';
 import { easeFn } from '../core/easing';
 import { audioSig, audioTime, bufferFor, playAudio, scrubAudio, setMuted, sourceDur, stopAudio, unlockAudio } from '../core/audio';
 import { frameLoudness, shapeFrames } from '../core/lipsync';
-import { cropOf, geom, imageHit, localToSrc, pictureRect, pointInPath, pointInStroke, type Bounds } from '../core/geometry';
+import { cropOf, geom, imageHit, localToSrc, srcToLocal, pictureRect, pointInPath, pointInStroke, type Bounds } from '../core/geometry';
 import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, scaleOf, type Mat } from '../core/mat';
 import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, layerMat, lockedIn, orderLayers, parentMat, placeAll, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
 import { setSymbolSource, usedBy } from '../core/symbolLib';
@@ -16,11 +18,13 @@ import { breakInstance } from '../core/symbols';
 import { bonesOf, ikChain, solveIK, tipLocal, tipWorld } from '../core/bones';
 import { fmtWarp, meshRect, parseWarp } from '../core/warp';
 import { animProps, EFFECT_KEYS, hasAnim, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
-import type { SkinBone, AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
+import type { Cut, SkinBone, AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
-export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'brush' | 'bone' | 'hand';
+export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'wand' | 'brush' | 'bone' | 'hand';
+/** Magic wand options: how alike pixels must be (0–100), only connected ones, and how far the outline grows (px). */
+export interface WandOpts { tol: number; contiguous: boolean; grow: number }
 /** A pinned part held at a point while the body above it moves. */
 export interface Hold { P: Layer; local: Pt2; target: Pt2; chain: Layer[] }
 export interface BrushOpts { size: number; color: string; pressure: boolean; erase: boolean; steady: number; hold: number }
@@ -52,6 +56,11 @@ export interface UIState {
   editMesh: string | null;
   /** mesh editing: a dragged point pulls its neighbours too */
   meshSoft: boolean;
+  wand: WandOpts;
+  /** the wand's current pick: the picture, the pixels picked (before growing) and the outline path made of them */
+  wandSel: { pic: string; raw: Mask; path: string | null } | null;
+  /** a fill running (0 … 1), else null */
+  filling: number | null;
   /** selected point index while editing a path */
   editPt: number | null;
   /** id of the image layer being cropped */
@@ -149,7 +158,7 @@ class Editor {
     this.ui = {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
-      pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
+      pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
       brush: { size: 6, color: '#ffffff', pressure: true, erase: false, steady: 0.45, hold: 2 }, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
       bones: { chain: 2 }, ikHover: null,
@@ -1241,13 +1250,9 @@ class Editor {
     if (!path) return this.toast('Draw a closed outline with the pen (P) around the part, then cut');
     const img = this.cutTarget(path);
     if (!img) return this.toast('The outline is not over a picture');
-    const t = this.curT(), Mp = worldMat(this.doc, path, t), Mi = inv(worldMat(this.doc, img, t));
-    if (!Mi) return;
+    const t = this.curT(), cut = this.cutOf(path, img);
+    if (!cut) return;
     const P = img.props;
-    const cut = { p: path.props.pts.map(([x, y]): Pt2 => {
-      const w = apply(Mp, x, y), l = apply(Mi, w[0], w[1]), s = localToSrc(P, l[0], l[1]);
-      return [num(s[0], 5), num(s[1], 5)];
-    }), s: path.props.smooth };
     const [part] = cloneLayers([img]);
     part.name = (/^Path \d+$/.test(path.name) ? `${img.name.replace(/ part( \d+)?$/, '')} part` : path.name).slice(0, 60);
     part.name = this.uniqueName(part.name);
@@ -1264,7 +1269,147 @@ class Editor {
     this.setSel([part.id]);
     this.toast(keep
       ? `Copied out "${part.name}" · the picture stays whole underneath`
-      : `Cut out "${part.name}" · drag its pivot (⊕) to the joint, e.g. a shoulder, then rotate · paint the hole with the brush if it shows`);
+      : `Cut out "${part.name}" · drag its pivot (⊕) to the joint, e.g. a shoulder, then rotate · Fill holes (the picture's inspector) paints in what was behind it`);
+  };
+  /** A closed path as an outline of picture `img` (source fractions). */
+  cutOf = (path: Layer, img: Layer): Cut | null => {
+    const t = this.curT(), Mp = worldMat(this.doc, path, t), Mi = inv(worldMat(this.doc, img, t));
+    if (!Mi) return null;
+    return { p: path.props.pts.map(([x, y]): Pt2 => {
+      const w = apply(Mp, x, y), l = apply(Mi, w[0], w[1]), s = localToSrc(img.props, l[0], l[1]);
+      return [num(s[0], 5), num(s[1], 5)];
+    }), s: path.props.smooth };
+  };
+
+  /* ---------- filling (content-aware) ---------- */
+  /** Fill spots of a picture from around them; the picture then shows the filled copy. */
+  private fillPic = async (L: Layer, cuts: Cut[], after: () => void, what: string) => {
+    if (this.ui.filling !== null) return this.toast('A fill is still running');
+    const a0 = L.props.asset;
+    this.ui.filling = 0;
+    this.toast(`${what}… 0%`);
+    let shown = 0;
+    try {
+      const b = await fillRegion(a0, cuts, (f) => {
+        this.ui.filling = f;
+        if (f - shown >= 0.1) { shown = f; this.toast(`${what}… ${Math.round(f * 100)}%`); }
+        else this.changed();
+      });
+      if (!b) return this.toast('The picture is not loaded yet: try again in a moment');
+      const L2 = this.byId(L.id);
+      if (!L2 || L2.props.asset !== a0) return this.toast('The picture changed meanwhile: fill again');
+      this.act(() => {
+        L2.props.asset = b.id;
+        after();
+      });
+      this.toast(`${what}: done · Ctrl+Z brings the old picture back`);
+    } finally {
+      this.ui.filling = null;
+      this.changed();
+    }
+  };
+  /** Paint in what was behind the parts cut out of a picture (its holes close, filled). */
+  fillHoles = (L: Layer | null = this.primary()) => {
+    if (!L || L.type !== 'image' || this.isLocked(L)) return;
+    if (!L.props.holes.length) return this.toast('This picture has no holes: cut a part out of it first');
+    const holes = L.props.holes;
+    return this.fillPic(L, holes, () => { const X = this.byId(L.id); if (X) X.props.holes = []; }, 'Filling the holes');
+  };
+  /** Remove what a closed outline covers from the picture under it, filled in from around it. */
+  eraseUnder = (path: Layer | null = this.cutPathLayer()) => {
+    if (!path) return this.toast('Draw a closed outline (pen or magic wand) around what to remove');
+    const img = this.cutTarget(path);
+    if (!img) return this.toast('The outline is not over a picture');
+    const cut = this.cutOf(path, img);
+    if (!cut) return;
+    return this.fillPic(img, [cut], () => {
+      this.doc.layers = this.doc.layers.filter((l) => l.id !== path.id);
+      if (this.ui.wandSel?.path === path.id) this.ui.wandSel = null;
+      this.ui.sel = [img.id];
+    }, 'Erasing');
+  };
+
+  /* ---------- magic wand ---------- */
+  setWand = (patch: Partial<WandOpts>) => {
+    const o = this.ui.wand;
+    if (patch.tol !== undefined) o.tol = clamp(Math.round(patch.tol), 0, 100);
+    if (patch.contiguous !== undefined) o.contiguous = !!patch.contiguous;
+    if (patch.grow !== undefined) o.grow = clamp(Math.round(patch.grow), -20, 40);
+    this.changed();
+    if (patch.grow !== undefined && this.ui.wandSel) this.wandOutline();
+  };
+  /** The top picture under artboard point w that can be cut. */
+  pictureAt = (w: Pt): Layer | null => {
+    const t = this.curT();
+    for (const L of this.doc.layers) {
+      if (L.type !== 'image' || !this.shown(L) || this.isLocked(L)) continue;
+      const Mi = inv(worldMat(this.doc, L, t)), q = Mi && apply(Mi, w.x, w.y);
+      if (q && imageHit(L, q[0], q[1])) return L;
+    }
+    return null;
+  };
+  /**
+   * Magic wand click at artboard point w: pick the pixels of the picture there that look like it (new pick),
+   * add them to the pick, or take them away. The pick becomes a closed outline the cut-out tools use.
+   */
+  wandClick = (w: Pt, mode: 'new' | 'add' | 'sub') => {
+    const S = this.ui.wandSel, same = S && this.byId(S.pic) ? this.byId(S.pic)! : null;
+    const L = mode !== 'new' && same ? same : this.pictureAt(w);
+    if (!L) return this.toast('Click a picture: the wand picks the pixels that look like the one you click');
+    const img = pixelsOf(L.props.asset);
+    if (!img) return this.toast('The picture is still loading: click again in a moment');
+    const Mi = inv(worldMat(this.doc, L, this.curT()));
+    if (!Mi) return;
+    const q = apply(Mi, w.x, w.y), s = localToSrc(L.props, q[0], q[1]);
+    const o = this.ui.wand, pick = wandSelect(img, s[0] * img.width, s[1] * img.height, Math.round(o.tol * 2.55), o.contiguous, shownMask(L.props, img.width, img.height));
+    let raw = pick;
+    if (mode !== 'new' && S && S.pic === L.id) {
+      const m = new Uint8Array(pick.m.length);
+      for (let i = 0; i < m.length; i++) m[i] = mode === 'add' ? S.raw.m[i] | pick.m[i] : S.raw.m[i] & (1 - pick.m[i]);
+      raw = { w: pick.w, h: pick.h, m };
+    } else if (mode === 'sub') return this.toast('Alt+click takes pixels away from the current pick: pick something first');
+    // the wand's last outline (if it is still there) gives way to the new one
+    this.ui.wandSel = { pic: L.id, raw, path: S?.path ?? null };
+    this.wandOutline();
+  };
+  /** Pick the opposite: everything of the picture the pick left out (click the background, invert: the figure). */
+  wandInvert = () => {
+    const S = this.ui.wandSel, L = S && this.byId(S.pic);
+    if (!S || !L) return this.toast('Pick something with the wand first');
+    const shown = shownMask(L.props, S.raw.w, S.raw.h), m = new Uint8Array(S.raw.m.length);
+    for (let i = 0; i < m.length; i++) m[i] = shown.m[i] & (1 - S.raw.m[i]);
+    S.raw = { w: S.raw.w, h: S.raw.h, m };
+    this.wandOutline();
+  };
+  /** Turn the wand's pick into its outline path (replacing the last one). */
+  wandOutline = () => {
+    const S = this.ui.wandSel, L = S && this.byId(S.pic);
+    if (!S || !L) return;
+    const M = solidPiece(growMask(S.raw, this.ui.wand.grow));
+    const old = S.path ? this.byId(S.path) : undefined;
+    if (!maskCount(M)) {
+      if (old) this.act(() => { this.doc.layers = this.doc.layers.filter((l) => l !== old); });
+      S.path = null;
+      return this.toast('Nothing picked there: raise the tolerance, or click another spot');
+    }
+    const Mw = worldMat(this.doc, L, this.curT());
+    const pts = maskOutline(M).map(([u, v]): Pt2 => {
+      const l = srcToLocal(L.props, u, v), p = apply(Mw, l[0], l[1]);
+      return [num(p[0], 2), num(p[1], 2)];
+    });
+    if (pts.length < 3) return;
+    const path = this.pathFrom(pts, true);
+    path.props.opacity = 0.45;
+    if (old) path.name = old.name;
+    this.act(() => {
+      if (old) this.doc.layers = this.doc.layers.filter((l) => l !== old);
+      this.addLayer(path);
+    });
+    S.path = path.id;
+    this.ui.sel = [path.id];
+    this.changed();
+    const n = Math.round((100 * maskCount(M)) / Math.max(1, maskCount(shownMask(L.props, M.w, M.h))));
+    this.toast(`Picked ${n}% of ${L.name} · Shift+click adds, Alt+click takes away · X cuts it out, Shift+X copies it`);
   };
   /** Undo a cut on a picture: show it whole again (`clips`) or close its holes. */
   clearCut = (L: Layer, what: 'clips' | 'holes') => {
@@ -2153,13 +2298,7 @@ class Editor {
     this.ui.pen = null;
     this.redraw();
     if (!P || P.pts.length < 2) return;
-    const xs = P.pts.map((p) => p[0]), ys = P.pts.map((p) => p[1]);
-    const cx = num((Math.min(...xs) + Math.max(...xs)) / 2, 1), cy = num((Math.min(...ys) + Math.max(...ys)) / 2, 1);
-    const col = this.nextColor();
-    const L = mkLayer('path', {
-      x: cx, y: cy, pts: P.pts.map((p): Pt2 => [num(p[0] - cx), num(p[1] - cy)]), closed: close, smooth: false,
-      fill: col, stroke: close ? '#ffffff' : col, strokeWidth: close ? 0 : 4,
-    }, this.newName('path'));
+    const L = this.pathFrom(P.pts, close);
     this.act(() => this.addLayer(L));
     const pic = close && P.pts.length >= 3 ? this.cutTarget(L) : null;
     if (pic) {
@@ -2168,6 +2307,16 @@ class Editor {
       this.changed();
       this.toast(`Outline over ${pic.name} · Cut out (inspector, or X) makes that part a layer of its own`);
     } else this.toast('Path created · double-click it or press Enter to edit its points');
+  };
+  /** A new path layer through artboard points (not added yet). */
+  pathFrom = (pts: Pt2[], close: boolean) => {
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const cx = num((Math.min(...xs) + Math.max(...xs)) / 2, 1), cy = num((Math.min(...ys) + Math.max(...ys)) / 2, 1);
+    const col = this.nextColor();
+    return mkLayer('path', {
+      x: cx, y: cy, pts: pts.map((p): Pt2 => [num(p[0] - cx), num(p[1] - cy)]), closed: close, smooth: false,
+      fill: col, stroke: close ? '#ffffff' : col, strokeWidth: close ? 0 : 4,
+    }, this.newName('path'));
   };
   /** Drop the last pen point while drawing (Backspace). */
   undoPenPoint = () => {

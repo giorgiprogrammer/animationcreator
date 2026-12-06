@@ -1,4 +1,4 @@
-import { Grid3x3, Scissors, Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Eraser, Sparkles, Grid3x3, Scissors, Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { sourceDur } from '../../core/audio';
@@ -161,6 +161,7 @@ function SceneInspector() {
             ['F8', 'Make a symbol of the selection (Library tab)'],
             ['J', 'Bones: drag a hand or foot, the limb bends'],
             ['P · X', 'Outline a part of a picture, cut it out (Shift+X keeps the picture whole)'],
+            ['Q', 'Magic wand: click a picture to outline what looks alike (Shift adds, Alt takes away)'],
             ['W', 'Bend the selected picture with a mesh (drag its points; Esc or W when done)'],
             ['F9', 'Ease in-out on selected keys'],
             ['Ctrl wheel', 'Zoom · wheel pans'],
@@ -282,6 +283,7 @@ function CutBox({ L }: { L: Layer }) {
           <div className="btnrow">
             <button type="button" className="btn primary" onClick={() => ed.cutOut(false)} title="The part becomes a layer; the picture keeps a hole there (X)"><Scissors size={14} /> Cut out</button>
             <button type="button" className="btn" onClick={() => ed.cutOut(true)} title="The part becomes a layer; the picture stays whole (Shift+X)"><Copy size={14} /> Copy out</button>
+            <button type="button" className="btn" disabled={ed.ui.filling !== null} onClick={() => void ed.eraseUnder(L)} title="Remove this part from the picture and paint in what would be behind it"><Eraser size={14} /> Erase</button>
           </div>
           <p className="note">From <b>{pic.name}</b>. The outline becomes a layer of its own (an arm, the head, the mouth) that turns around its pivot. Name the path first (e.g. Arm) and the part gets that name.</p>
         </>
@@ -412,7 +414,8 @@ function ImageFields({ L }: { L: Layer }) {
           <h5><Scissors size={13} /> {P.clips.length ? 'Cut-out part' : 'Picture with parts cut out'}</h5>
           <div className="btnrow">
             {P.clips.length > 0 && <button type="button" className="btn" disabled={dis} onClick={() => ed.clearCut(L, 'clips')} title="Remove the outline: the whole picture shows again">Show whole picture</button>}
-            {P.holes.length > 0 && <button type="button" className="btn" disabled={dis} onClick={() => ed.clearCut(L, 'holes')} title="Fill the holes left by cut-out parts">Close {P.holes.length} hole{P.holes.length > 1 ? 's' : ''}</button>}
+            {P.holes.length > 0 && <button type="button" className="btn primary" disabled={dis || ed.ui.filling !== null} onClick={() => void ed.fillHoles(L)} title="Paint in what was behind the cut-out parts, from the picture around them (the parts keep their pixels)"><Sparkles size={14} /> {ed.ui.filling !== null ? `Filling… ${Math.round(ed.ui.filling * 100)}%` : `Fill hole${P.holes.length > 1 ? 's' : ''}`}</button>}
+            {P.holes.length > 0 && <button type="button" className="btn" disabled={dis} onClick={() => ed.clearCut(L, 'holes')} title="Show the picture whole again where parts were cut out">Close {P.holes.length} hole{P.holes.length > 1 ? 's' : ''}</button>}
           </div>
         </div>
       )}

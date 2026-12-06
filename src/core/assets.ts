@@ -137,7 +137,7 @@ const loadImg = (src: string) =>
     im.src = src;
   });
 
-async function hashId(s: string, prefix = 'img-') {
+export async function hashId(s: string, prefix = 'img-') {
   try {
     const h = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s));
     return prefix + [...new Uint8Array(h).slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('');

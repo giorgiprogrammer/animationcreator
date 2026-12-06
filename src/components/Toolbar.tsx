@@ -1,6 +1,6 @@
 import {
   Brush, ClipboardPaste, Copy, Download, FilePlus, Film, Scissors, ImagePlus, MonitorPlay, Music, Video, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
-  SlidersHorizontal, Undo2, ZoomIn, ZoomOut, Package, Bone, type LucideIcon,
+  SlidersHorizontal, Undo2, ZoomIn, ZoomOut, Package, Bone, WandSparkles, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ed, type Tool } from '../state/editor';
@@ -18,6 +18,7 @@ const TOOLS: [Tool, LucideIcon, string][] = [
   ['star', TYPE_ICONS.star, 'Star (S)'],
   ['text', TYPE_ICONS.text, 'Text (T)'],
   ['pen', PenTool, 'Pen / path (P)'],
+  ['wand', WandSparkles, 'Magic wand (Q): click a picture to outline the pixels that look alike · Shift adds · Alt takes away'],
   ['brush', Brush, 'Brush (B) · Alt erases'],
   ['bone', Bone, 'Bones (J): drag a hand or a foot and the arm or leg bends'],
   ['hand', Hand, 'Hand / pan (H, or hold Space)'],
