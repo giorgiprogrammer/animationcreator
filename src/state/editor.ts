@@ -13,12 +13,15 @@ import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, scaleOf, type M
 import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, layerMat, lockedIn, orderLayers, parentMat, placeAll, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
 import { setSymbolSource, usedBy } from '../core/symbolLib';
 import { breakInstance } from '../core/symbols';
+import { ikChain, solveIK, tipLocal, tipWorld } from '../core/bones';
 import { animProps, EFFECT_KEYS, hasAnim, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
 import type { AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
-export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'brush' | 'hand';
+export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'brush' | 'bone' | 'hand';
+/** A pinned part held at a point while the body above it moves. */
+export interface Hold { P: Layer; local: Pt2; target: Pt2; chain: Layer[] }
 export interface BrushOpts { size: number; color: string; pressure: boolean; erase: boolean; steady: number; hold: number }
 /** Onion skin: ghosts of the moments around the playhead; mode 'keys' = the neighbouring keyframes, a number = every n frames. */
 export interface OnionOpts { on: boolean; mode: 'keys' | number; count: number }
@@ -68,6 +71,10 @@ export interface UIState {
   /** group that receives brush strokes */
   drawTarget: string | null;
   onion: OnionOpts;
+  /** bones tool: how many joints a drag may turn (99 = all the way up) */
+  bones: { chain: number };
+  /** bones tool: the joints the next drag would turn (highlighted) */
+  ikHover: string[] | null;
   toast: { msg: string; id: number } | null;
 }
 
@@ -140,6 +147,7 @@ class Editor {
       pen: null, editPath: null, editPt: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
       brush: { size: 6, color: '#ffffff', pressure: true, erase: false, steady: 0.45, hold: 2 }, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
+      bones: { chain: 2 }, ikHover: null,
     };
   }
 
@@ -1076,6 +1084,46 @@ class Editor {
       this.setProp(L, 'scaleX', 1);
       this.setProp(L, 'rotation', 0);
     });
+  };
+
+  /* ---------- bones ---------- */
+  setBoneChain = (n: number) => { this.ui.bones.chain = n; this.changed(); };
+  /** Write the rotations an IK solve found (keys where rotation is animated or auto-key is on). */
+  setRotations = (over: ReadonlyMap<string, number>) => {
+    const t = this.curT();
+    for (const [id, v] of over) {
+      const J = this.byId(id);
+      if (J && Math.abs(numAt(J, 'rotation', t) - v) > 0.005) this.setProp(J, 'rotation', num(v, 2));
+    }
+  };
+  /**
+   * Pins under the parts about to change: each keeps its far end where it is now,
+   * bending the joints between it and what moves (never the joints in `busy`).
+   */
+  pinHolds = (changed: Layer[], busy: ReadonlySet<string> = new Set()): Hold[] => {
+    const doc = this.doc, t = this.curT(), ids = new Set(changed.map((l) => l.id));
+    const above = new Set(changed.flatMap((C) => ancestors(doc, C).map((a) => a.id)));
+    const out: Hold[] = [];
+    for (const P of doc.layers) {
+      if (!P.props.pin || ids.has(P.id) || busy.has(P.id) || !this.shown(P) || this.isLocked(P)) continue;
+      if (!ancestors(doc, P).some((a) => ids.has(a.id))) continue;
+      const chain = ikChain(doc, P, t, 4, (J) => !ids.has(J.id) && !above.has(J.id) && !busy.has(J.id));
+      if (chain.length) out.push({ P, local: tipLocal(doc, P, t), target: tipWorld(doc, P, t), chain });
+    }
+    return out;
+  };
+  /** Bend the pinned limbs back to their pins (during a drag, after the move). */
+  keepPins = (holds: Hold[]) => {
+    const t = this.curT();
+    for (const h of holds) this.setRotations(solveIK(this.doc, t, h.chain, h.P, h.local, h.target));
+  };
+  /** Pin / unpin the selected parts. */
+  togglePin = () => {
+    const ls = this.selLayers().filter((l) => l.parent && l.type !== 'camera' && !l.locked);
+    if (!ls.length) return this.toast('Select a part inside a character (a foot, a hand) to pin it');
+    const on = !ls.every((l) => l.props.pin);
+    this.act(() => { for (const L of ls) L.props.pin = on; });
+    this.toast(on ? 'Pinned: it stays put when you move the body above it' : 'Unpinned');
   };
 
   /* ---------- symbols ---------- */

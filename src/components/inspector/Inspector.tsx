@@ -1,4 +1,4 @@
-import { ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { sourceDur } from '../../core/audio';
@@ -9,7 +9,8 @@ import { BZ_PRESETS, bzOf, EASE_LABEL } from '../../core/easing';
 import { FPS_OPTIONS, TRANSITION_NAME, TRANSITIONS, TYPE_NAME } from '../../core/model';
 import { transOf } from '../../core/program';
 import { PLAY_MODES, PLAY_NAME } from '../../core/symbolLib';
-import { hasAnim, PMAP, valueAt } from '../../core/props';
+import { hasAnim, numAt, PMAP, valueAt } from '../../core/props';
+import { isJoint } from '../../core/bones';
 import type { AnimKey, AudioClip, Ease, Fps, Layer, PlayMode, TransitionType } from '../../core/types';
 import { num } from '../../core/util';
 import { ed, type KeyEntry } from '../../state/editor';
@@ -48,6 +49,29 @@ function SymbolDocInspector() {
       </p>
       <p className="note">⊕ on the stage is the symbol's registration point: a copy's X / Y puts this point there.</p>
       <button type="button" className="btn full" onClick={ed.closeSymbol}><ArrowLeft size={14} /> Back to scene</button>
+    </section>
+  );
+}
+
+/** Bones: pin, and how far the joint may turn. */
+function JointSection({ L, t }: { L: Layer; t: number }) {
+  const dis = L.locked, P = L.props, joint = isJoint(ed.doc, L, t);
+  return (
+    <section className="sec">
+      <h4><Bone size={14} /> Joint</h4>
+      <Check label="Pin: stays put when the body moves" checked={P.pin} disabled={dis} onChange={(v) => ed.setStatic('pin', v)} />
+      {joint && <Check label="Limit rotation" checked={P.limit} disabled={dis} onChange={(v) => ed.setStatic('limit', v)} />}
+      {joint && P.limit && (
+        <div className="g2">
+          <NumField label="Min" value={P.rmin} unit="°" dec={0} min={-3600} max={3600} disabled={dis} onChange={(v) => ed.setStatic('rmin', v)} />
+          <NumField label="Max" value={P.rmax} unit="°" dec={0} min={-3600} max={3600} disabled={dis} onChange={(v) => ed.setStatic('rmax', v)} />
+        </div>
+      )}
+      <p className="note">
+        {joint
+          ? `A joint: it turns around its pivot when the bones tool (J) drags a part below it. Rotation now: ${num(numAt(L, 'rotation', t), 1)}°. A limit keeps an elbow or a knee from bending the wrong way.`
+          : 'Not a joint: its pivot sits in its middle or where its group turns. Move the pivot to the end it hangs from (a shoulder, a hip) to make it one.'}
+      </p>
     </section>
   );
 }
@@ -135,6 +159,7 @@ function SceneInspector() {
             ['Ctrl click', 'Pick a layer inside a group directly'],
             ['I · Ctrl V', 'Import / paste a picture (or drop it on the stage)'],
             ['F8', 'Make a symbol of the selection (Library tab)'],
+            ['J', 'Bones: drag a hand or foot, the limb bends'],
             ['F9', 'Ease in-out on selected keys'],
             ['Ctrl wheel', 'Zoom · wheel pans'],
             ['⇧1 ⇧0', 'Fit artboard / 100%'],
@@ -531,6 +556,7 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
         <p className="note">Rotation and scale turn around the pivot (⊕ on the stage): drag it to a joint, e.g. a shoulder. X / Y is where the pivot sits.</p>
       </section>
       {n === 1 && <MotionSection L={L} />}
+      {n === 1 && L.parent && <JointSection L={L} t={t} />}
       {L.type !== 'group' && L.type !== 'symbol' && <section className="sec">
         <h4>Appearance</h4>
         {L.type !== 'image' && <AnimField L={L} p="fill" t={t} />}

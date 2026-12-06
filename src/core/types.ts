@@ -76,6 +76,12 @@ export interface LayerProps {
   start: number;
   offset: number;
   speed: number;
+  /** bones: a pinned part stays where it is when the body above it moves (a foot on the floor) */
+  pin: boolean;
+  /** bones: keep the rotation between rmin and rmax (an elbow or a knee bends one way) */
+  limit: boolean;
+  rmin: number;
+  rmax: number;
   /** effects (any layer), animatable */
   blur: number;
   brightness: number;

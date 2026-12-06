@@ -365,3 +365,6 @@ input[type=color]::-moz-color-swatch{border:1px solid rgba(255,255,255,.18);bord
 .symbar .sb-sym{display:flex;align-items:center;gap:6px;color:#f2c14e;white-space:nowrap}
 .symbar .sb-sym b{color:var(--ink)}
 .symbar .sb-note{color:var(--dim);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+/* bones */
+#brushbar .bb-lbl{font-size:11.5px;color:var(--dim)}
+#brushbar .tbtn.on{color:#ff8b8b;border-color:#6b3434}

@@ -5,6 +5,7 @@ import { numAt } from '../../core/props';
 import { drawLayers, drawPlaced, drawSome } from '../../core/render';
 import { strokeOutline } from '../../core/brush';
 import { drawMotion } from './motionPath';
+import { drawBones, drawPins } from './bonesView';
 import { activeCamera, cameraView, cornersOf, placeAll } from '../../core/scene';
 import type { Layer, Pt } from '../../core/types';
 import { ed, RULER } from '../../state/editor';
@@ -240,6 +241,8 @@ function drawBrush(c: CanvasRenderingContext2D) {
 
 function drawOverlay(c: CanvasRenderingContext2D, t: number) {
   const { doc, ui } = ed, L0 = ed.primary();
+  if (ui.tool === 'bone') drawBones(c, t);
+  drawPins(c, t);
   // motion path of the primary layer (editable when it is the only one selected)
   if (L0 && ed.shown(L0)) drawMotion(c, L0, ui.tool === 'select' && ui.sel.length === 1 && !ed.isLocked(L0));
   // hover outline

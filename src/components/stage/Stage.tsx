@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { steady, type Sample } from '../../core/brush';
 import { BrushBar } from './BrushBar';
+import { BoneBar } from './BoneBar';
+import { boneAt } from './bonesView';
+import { ikChain, solveIK } from '../../core/bones';
 import { motionHit, type MotionHit } from './motionPath';
 import { geom, pictureRect, pointInPath, pointInStroke, type Bounds } from '../../core/geometry';
 import { apply, applyV, det, ID, inv, mul, scaleOf, translate, type Mat } from '../../core/mat';
@@ -10,7 +13,7 @@ import { numAt, stateAt } from '../../core/props';
 import { ancestors, kidsOf, placeAll } from '../../core/scene';
 import type { Layer, LayerState, Pt, Pt2 } from '../../core/types';
 import { clamp, num } from '../../core/util';
-import { ed, type Tool } from '../../state/editor';
+import { ed, type Hold, type Tool } from '../../state/editor';
 import { importFiles } from '../../state/importFiles';
 import { useEd } from '../../state/hooks';
 import { cropHandles, drawStage, pivotScreen, rotHandle, screenCorners, toScreenM } from './drawStage';
@@ -22,6 +25,7 @@ const TOOL_HINT: Partial<Record<Tool, string>> = {
   star: 'Drag to draw a star · hold Shift to keep it even',
   text: 'Click on the stage to place a text layer',
   brush: 'Draw · Alt + drag erases strokes · strokes collect in one drawing · New frame for frame-by-frame',
+  bone: 'Drag a hand, a foot or a bone: the joints above it bend · drag the body to move the whole character · pinned parts stay put',
   hand: 'Drag to pan · Ctrl + wheel to zoom',
 };
 
@@ -32,9 +36,10 @@ type Drag =
   | { k: 'pan'; s: Pt; px: number; py: number }
   | { k: 'create'; L: Layer; w0: Pt }
   /** Pinv: artboard → parent-group space, so drags follow the mouse inside rotated / scaled groups */
-  | { k: 'move'; w0: Pt; moved: boolean; starts: { L: Layer; x: number; y: number; Pinv: Mat }[] }
-  | { k: 'scale'; L: Layer; S0: LayerState; i: number; b: Bounds; Pinv: Mat; moved: boolean }
-  | { k: 'rot'; L: Layer; S0: LayerState; c: Pt; sign: number; prev: number; acc: number; moved: boolean }
+  | { k: 'move'; w0: Pt; moved: boolean; starts: { L: Layer; x: number; y: number; Pinv: Mat }[]; holds?: Hold[] }
+  | { k: 'scale'; L: Layer; S0: LayerState; i: number; b: Bounds; Pinv: Mat; moved: boolean; holds?: Hold[] }
+  | { k: 'rot'; L: Layer; S0: LayerState; c: Pt; sign: number; prev: number; acc: number; moved: boolean; holds?: Hold[] }
+  | { k: 'ik'; eff: Layer; local: Pt2; chain: Layer[]; holds: Hold[]; moved: boolean }
   | { k: 'pivot'; L: Layer; M: Mat; Mi: Mat; b: Bounds }
   | { k: 'vertex'; L: Layer; i: number; Mi: Mat }
   /** h: crop handle 0–7 (see cropHandles) or 8 = move the frame */
@@ -171,7 +176,23 @@ function handleAt(sx: number, sy: number): { k: 'scale'; i: number } | { k: 'rot
   return Math.hypot(pv.x - sx, pv.y - sy) < 8 ? { k: 'pivot' } : null;
 }
 
-const baseCursor = () => (space.held || ed.ui.tool === 'hand' ? 'grab' : ed.ui.tool === 'select' ? 'default' : 'crosshair');
+const baseCursor = () => (space.held || ed.ui.tool === 'hand' ? 'grab' : ed.ui.tool === 'select' || ed.ui.tool === 'bone' ? 'default' : 'crosshair');
+
+/**
+ * Bones tool: what a drag at (s, w) takes hold of. A bone or a part turns the joints above it (IK);
+ * a part with no joint above it (the body) moves its whole top-level group instead.
+ */
+function ikPick(s: Pt, w: Pt): { eff: Layer; local: Pt2; chain: Layer[] } | { root: Layer } | null {
+  const B = boneAt(s.x, s.y), eff = B ? B.owner : hitLeaf(w.x, w.y);
+  if (!eff || ed.isLocked(eff)) return null;
+  const t = ed.curT(), chain = ikChain(ed.doc, eff, t, ed.ui.bones.chain);
+  if (!chain.length) {
+    const root = [eff, ...ancestors(ed.doc, eff)].pop()!;
+    return ed.isLocked(root) ? null : { root };
+  }
+  const Mi = inv(ed.worldMat(eff, t));
+  return Mi ? { eff, local: apply(Mi, w.x, w.y), chain } : null;
+}
 
 export function Stage() {
   const wrap = useRef<HTMLElement>(null);
@@ -327,6 +348,24 @@ export function Stage() {
         ed.dragging = true;
         return;
       }
+      if (tool === 'bone') {
+        const pk = ikPick(s, w);
+        if (!pk) { ed.ui.selKeys.clear(); ed.setSel([]); return; }
+        const t = ed.curT();
+        ed.begin();
+        ed.dragging = true;
+        if ('root' in pk) {
+          const L = pk.root;
+          ed.setSel([L.id]);
+          drag = { k: 'move', w0: w, moved: false, starts: [{ L, x: numAt(L, 'x', t), y: numAt(L, 'y', t), Pinv: inv(ed.parentMat(L, t)) ?? ID }], holds: ed.pinHolds([L]) };
+        } else {
+          ed.setSel([pk.eff.id]);
+          ed.ui.ikHover = pk.chain.map((J) => J.id);
+          const busy = new Set([pk.eff.id, ...pk.chain.map((J) => J.id)]);
+          drag = { k: 'ik', ...pk, holds: ed.pinHolds([pk.chain[pk.chain.length - 1]], busy), moved: false };
+        }
+        return;
+      }
       const CL = ed.cropLayer();
       if (CL) {
         const h = cropHit(CL, s.x, s.y, w), Mi = inv(ed.worldMat(CL)), P = CL.props;
@@ -374,10 +413,10 @@ export function Stage() {
         const L = ed.selLayers().find((l) => ed.shown(l))!, S = stateAt(L, ed.curT()), PM = ed.parentMat(L);
         ed.begin();
         ed.dragging = true;
-        if (h.k === 'scale') drag = { k: 'scale', L, S0: S, i: h.i, b: ed.bounds(L), Pinv: inv(PM) ?? ID, moved: false };
+        if (h.k === 'scale') drag = { k: 'scale', L, S0: S, i: h.i, b: ed.bounds(L), Pinv: inv(PM) ?? ID, moved: false, holds: ed.pinHolds([L]) };
         else if (h.k === 'rot') {
           const c = apply(PM, S.x, S.y);
-          drag = { k: 'rot', L, S0: S, c: { x: c[0], y: c[1] }, sign: det(PM) < 0 ? -1 : 1, prev: Math.atan2(w.y - c[1], w.x - c[0]), acc: 0, moved: false };
+          drag = { k: 'rot', L, S0: S, c: { x: c[0], y: c[1] }, sign: det(PM) < 0 ? -1 : 1, prev: Math.atan2(w.y - c[1], w.x - c[0]), acc: 0, moved: false, holds: ed.pinHolds([L]) };
         } else {
           const M = ed.worldMat(L);
           drag = { k: 'pivot', L, M, Mi: inv(M) ?? ID, b: ed.bounds(L) };
@@ -394,9 +433,11 @@ export function Stage() {
         const t = ed.curT();
         ed.begin();
         ed.dragging = true;
+        const ls = ed.topSelected().filter((l) => !ed.isLocked(l));
         drag = {
           k: 'move', w0: w, moved: false,
-          starts: ed.topSelected().filter((l) => !ed.isLocked(l)).map((l) => ({ L: l, x: numAt(l, 'x', t), y: numAt(l, 'y', t), Pinv: inv(ed.parentMat(l, t)) ?? ID })),
+          starts: ls.map((l) => ({ L: l, x: numAt(l, 'x', t), y: numAt(l, 'y', t), Pinv: inv(ed.parentMat(l, t)) ?? ID })),
+          holds: ed.pinHolds(ls),
         };
         return;
       }
@@ -426,6 +467,11 @@ export function Stage() {
           if (ed.ui.hover) { ed.ui.hover = null; ed.redraw(); }
           return;
         }
+        if (ed.ui.tool === 'bone' && !space.held) {
+          const pk = ikPick(s, w), ids = !pk ? null : 'root' in pk ? [pk.root.id] : pk.chain.map((J) => J.id);
+          if (pk) cur = 'grab';
+          if (String(ids) !== String(ed.ui.ikHover)) { ed.ui.ikHover = ids; ed.redraw(); }
+        }
         if (ed.ui.tool === 'select' && !space.held) {
           const h = handleAt(s.x, s.y), mh = motionAt(s);
           let L: Layer | null = null;
@@ -439,6 +485,13 @@ export function Stage() {
       }
       const d = drag;
       switch (d.k) {
+        case 'ik': {
+          if (!d.moved) { d.moved = true; ed.pauseIfPlaying(); cv.style.cursor = 'grabbing'; }
+          ed.setRotations(solveIK(ed.doc, ed.curT(), d.chain, d.eff, d.local, [w.x, w.y]));
+          ed.keepPins(d.holds);
+          ed.changed();
+          break;
+        }
         case 'brush': {
           const st = ed.ui.stroke;
           if (!st) break;
@@ -493,6 +546,7 @@ export function Stage() {
             ed.setProp(o.L, 'x', num(o.x + px, 1));
             ed.setProp(o.L, 'y', num(o.y + py, 1));
           }
+          if (d.holds?.length) ed.keepPins(d.holds);
           ed.changed();
           break;
         }
@@ -514,6 +568,7 @@ export function Stage() {
             ed.setProp(d.L, 'scaleX', num(sx, 3));
             ed.setProp(d.L, 'scaleY', num(sy, 3));
           }
+          if (d.holds?.length) ed.keepPins(d.holds);
           ed.changed();
           break;
         }
@@ -528,6 +583,7 @@ export function Stage() {
           let rot = d.S0.rotation + (d.sign * d.acc * 180) / Math.PI;
           if (e.shiftKey) rot = Math.round(rot / 15) * 15;
           ed.setProp(d.L, 'rotation', num(rot, 1));
+          if (d.holds?.length) ed.keepPins(d.holds);
           ed.changed();
           break;
         }
@@ -709,9 +765,10 @@ export function Stage() {
   return (
     <section id="stage" ref={wrap} aria-label="Stage">
       <canvas id="cv" ref={cvRef} />
-      {(cropping || editing || TOOL_HINT[tool]) && <div id="hint" className={tool === 'brush' && !cropping && !editing ? 'below' : undefined}>{cropping ? CROP_HINT : editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
+      {(cropping || editing || TOOL_HINT[tool]) && <div id="hint" className={(tool === 'brush' || tool === 'bone') && !cropping && !editing ? 'below' : undefined}>{cropping ? CROP_HINT : editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
       <div id="hud" ref={hudRef} />
       {tool === 'brush' && <BrushBar />}
+      {tool === 'bone' && <BoneBar />}
       {dropping && <div id="dropzone">Drop pictures to add them as image layers</div>}
     </section>
   );

@@ -61,7 +61,7 @@ export function baseProps(type: LayerType): LayerProps {
     pts: [], closed: false, smooth: false,
     asset: '', flipX: false, flipY: false, swapMode: false, swap: '', cropX: 0, cropY: 0, cropW: 1, cropH: 1,
     blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0, shake: 0, shakeSpeed: 8, orient: false,
-    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1,
+    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90,
   };
   if (type === 'rect') b.radius = 12;
   if (type === 'star') b.fill = '#f2c14e';
@@ -185,6 +185,8 @@ export function normalize(input: unknown): Doc {
     props.speed = clamp(props.speed, 0, 8);
     props.start = Math.max(0, props.start);
     props.offset = Math.max(0, props.offset);
+    props.rmin = clamp(props.rmin, -3600, 3600);
+    props.rmax = clamp(props.rmax, -3600, 3600);
     const lid = fresh(raw.id);
     if (raw.id && !idMap.has(String(raw.id))) idMap.set(String(raw.id), lid);
     const L: Layer = {
