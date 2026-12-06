@@ -17,7 +17,7 @@ export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'br
 export interface BrushOpts { size: number; color: string; pressure: boolean; erase: boolean; steady: number; hold: number }
 /** Onion skin: ghosts of the moments around the playhead; mode 'keys' = the neighbouring keyframes, a number = every n frames. */
 export interface OnionOpts { on: boolean; mode: 'keys' | number; count: number }
-export type ExportTab = 'json' | 'svg' | 'css' | 'webm';
+export type ExportTab = 'json' | 'svg' | 'css' | 'video';
 export interface KeyEntry { L: Layer; p: AnimKey; k: Keyframe }
 
 export interface UIState {

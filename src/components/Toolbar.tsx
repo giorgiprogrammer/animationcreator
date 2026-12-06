@@ -1,5 +1,5 @@
 import {
-  Brush, Download, FilePlus, ImagePlus, MonitorPlay, Music, Video, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
+  Brush, Download, FilePlus, Film, ImagePlus, MonitorPlay, Music, Video, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
   SlidersHorizontal, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -56,6 +56,7 @@ function FileMenu() {
           {item(ImagePlus, 'Import image…', importImages, 'I')}
           {item(Music, 'Import sound…', pickSounds)}
           {item(Download, 'Export…', () => ed.openExport('json'), 'Ctrl E')}
+          {item(Film, 'Export video (MP4, GIF)…', () => ed.openExport('video'))}
         </div>
       )}
       <input ref={fileIn} type="file" accept=".json,application/json" hidden

@@ -111,7 +111,7 @@ function Player() {
           </div>
           <div className="mact">
             <button className="btn" onClick={edit}>Edit “{m.segs[cur]?.doc.name}” here</button>
-            <button className="btn" onClick={() => { ed.closeMovie(); ed.openExport('webm'); }}>Export video…</button>
+            <button className="btn" onClick={() => { ed.closeMovie(); ed.openExport('video'); }}>Export video…</button>
           </div>
         </div>
       </div>
