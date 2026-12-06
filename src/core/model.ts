@@ -62,7 +62,7 @@ export function baseProps(type: LayerType): LayerProps {
     pts: [], closed: false, smooth: false,
     asset: '', flipX: false, flipY: false, swapMode: false, swap: '', cropX: 0, cropY: 0, cropW: 1, cropH: 1,
     blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0, shake: 0, shakeSpeed: 8, orient: false,
-    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90, clips: [], holes: [], meshC: 0, meshR: 0, warp: '', skin: [], skinBlend: 4, skinReach: 0.75, boneX: 0, boneY: 0,
+    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90, clips: [], holes: [], meshC: 0, meshR: 0, warp: '', skin: [], skinBlend: 4, skinReach: 0.75, skinW: [], boneX: 0, boneY: 0,
   };
   if (type === 'rect') b.radius = 12;
   if (type === 'star') b.fill = '#f2c14e';
@@ -208,6 +208,7 @@ export function normalize(input: unknown): Doc {
       else if (key === 'clips' || key === 'holes') out[key] = cutsOf(v);
       else if (key === 'warp') out.warp = cleanWarp(v);
       else if (key === 'skin') out.skin = skinOf(v);
+      else if (key === 'skinW') out.skinW = Array.isArray(v) && v.length <= 17 * 17 * 33 && v.every((x) => isFinite(+x)) ? v.map((x) => clamp(+x, 0, 1)) : [];
       else out[key] = String(v);
     }
     if (!PLAY_MODES.includes(props.play)) props.play = 'loop';

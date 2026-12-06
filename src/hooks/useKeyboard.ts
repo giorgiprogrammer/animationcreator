@@ -60,7 +60,8 @@ export function useKeyboard() {
         return;
       }
       if (e.key === 'Escape') {
-        if (ed.meshLayer()) ed.exitMeshEdit();
+        if (ed.ui.weightPic) ed.stopWeights();
+        else if (ed.meshLayer()) ed.exitMeshEdit();
         else if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); }
         else if (ed.ui.boneDraw) ed.finishBones();
         else if (ed.cropLayer()) ed.exitCrop();

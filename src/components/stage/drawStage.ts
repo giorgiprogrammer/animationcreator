@@ -8,6 +8,7 @@ import { drawMotion } from './motionPath';
 import { drawBoneDraft, drawBones, drawPins } from './bonesView';
 import { isBone } from '../../core/bones';
 import { drawMesh, meshHover } from './meshView';
+import { drawWeightBrush, drawWeights } from './weightView';
 import { activeCamera, cameraView, cornersOf, placeAll } from '../../core/scene';
 import type { Layer, Pt } from '../../core/types';
 import { ed, RULER } from '../../state/editor';
@@ -284,11 +285,17 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
   }
   // selection boxes + transform handles
   const sel = ed.selLayers().filter((l) => ed.shown(l)), EL = ed.editPathLayer(), CL = ed.cropLayer(), ML = ed.meshLayer();
+  const WL = ed.weightLayer();
+  if (WL) {
+    drawWeights(c, WL, t);
+    if (ui.tool !== 'bone' && !ed.selLayers().some(isBone)) drawBones(c, t);
+    drawWeightBrush(c, WL, t);
+  }
   if (ML) drawMesh(c, ML, meshHover.i);
   else meshHover.i = -1;
   if (CL) drawCrop(c, CL, t);
   for (const L of sel) {
-    if (L === EL || L === CL || L === ML) continue;
+    if (L === EL || L === CL || L === ML || L === WL) continue;
     const cs = screenCorners(L, t), locked = ed.isLocked(L);
     c.save();
     c.strokeStyle = locked ? '#7d838e' : ACC;

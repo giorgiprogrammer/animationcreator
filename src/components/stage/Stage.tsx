@@ -3,6 +3,8 @@ import { steady, type Sample } from '../../core/brush';
 import { BrushBar } from './BrushBar';
 import { BoneBar } from './BoneBar';
 import { WandBar } from './WandBar';
+import { WeightBar } from './WeightBar';
+import type { WeightMode } from '../../core/skin';
 import { boneAt } from './bonesView';
 import { meshHover, meshPtAt } from './meshView';
 import { meshRect } from '../../core/warp';
@@ -57,6 +59,7 @@ type Drag =
   /** h: crop handle 0–7 (see cropHandles) or 8 = move the frame */
   | { k: 'crop'; L: Layer; Mi: Mat; a0: Pt; pic: Bounds; r0: [number, number, number, number]; h: number; p0: Pt }
   | { k: 'marquee' }
+  | { k: 'weights'; L: Layer; mode: WeightMode; last: Pt }
   | { k: 'brush'; end: Sample }
   | { k: 'erase'; last: Pt }
   /** dragging on the motion path; Mi: artboard → the layer's parent space at that key */
@@ -189,7 +192,7 @@ function handleAt(sx: number, sy: number): { k: 'scale'; i: number } | { k: 'rot
   return Math.hypot(pv.x - sx, pv.y - sy) < 8 ? { k: 'pivot' } : null;
 }
 
-const baseCursor = () => (space.held || ed.ui.tool === 'hand' ? 'grab' : ed.ui.tool === 'select' || (ed.ui.tool === 'bone' && ed.ui.bones.mode === 'pose') ? 'default' : 'crosshair');
+const baseCursor = () => (space.held || ed.ui.tool === 'hand' ? 'grab' : ed.ui.weightPic ? 'crosshair' : ed.ui.tool === 'select' || (ed.ui.tool === 'bone' && ed.ui.bones.mode === 'pose') ? 'default' : 'crosshair');
 
 /**
  * Bones tool: what a drag at (s, w) takes hold of. A bone or a part turns the joints above it (IK);
@@ -215,6 +218,7 @@ export function Stage() {
   const zoom = useEd(() => ed.ui.zoom);
   const editing = useEd(() => ed.ui.editPath !== null);
   const cropping = useEd(() => ed.ui.crop !== null);
+  const weighting = useEd(() => ed.ui.weightPic !== null);
   const [dropping, setDropping] = useState(false);
 
   // drop pictures (or a scene .json) anywhere on the page; on the stage they land where they are dropped
@@ -326,6 +330,23 @@ export function Stage() {
       if (e.button !== 0) return;
       if (ed.inCamView()) return ed.toast('Camera view shows the finished shot · press C (or the camera view button) to edit');
       cv.setPointerCapture(e.pointerId);
+      const WL = ed.weightLayer();
+      if (WL) {
+        // Ctrl+click a bone: paint that one
+        if (e.ctrlKey || e.metaKey) {
+          const B = boneAt(s.x, s.y), j = B ? WL.props.skin.findIndex((b) => b.id === B.owner.id) : -1;
+          if (j >= 0) ed.setWeightCol(j);
+          else ed.toast(B ? `${WL.name} is not bound to ${B.owner.name}` : 'Ctrl+click a bone to paint it');
+          return;
+        }
+        const mode: WeightMode = e.altKey ? 'sub' : e.shiftKey ? 'smooth' : ed.ui.wpaint.mode;
+        ed.pauseIfPlaying();
+        ed.begin();
+        ed.dragging = true;
+        drag = { k: 'weights', L: WL, mode, last: s };
+        ed.weightDab(WL, s, mode);
+        return;
+      }
       const tool = ed.ui.tool;
       if (tool === 'pen') return penClick(w, s);
       if (tool === 'wand') return ed.wandClick(w, e.shiftKey ? 'add' : e.altKey ? 'sub' : 'new');
@@ -479,9 +500,10 @@ export function Stage() {
       const s = spos(e), w = ed.toWorld(s.x, s.y);
       ed.ui.mouse = s;
       updHud();
-      if (ed.ui.rulers || ed.ui.pen || ed.ui.boneDraw || ed.ui.tool === 'brush') ed.redraw();
+      if (ed.ui.rulers || ed.ui.pen || ed.ui.boneDraw || ed.ui.weightPic || ed.ui.tool === 'brush') ed.redraw();
       if (!drag) {
         let cur = baseCursor();
+        if (ed.ui.weightPic && !space.held) { cv.style.cursor = 'crosshair'; return; }
         const ML = ed.meshLayer();
         if (ML && ed.ui.tool === 'select' && !space.held) {
           const mi = meshPtAt(ML, s.x, s.y);
@@ -520,6 +542,13 @@ export function Stage() {
       }
       const d = drag;
       switch (d.k) {
+        case 'weights':
+          // dabs about a fifth of the brush apart, however fast the mouse goes
+          if (Math.hypot(s.x - d.last.x, s.y - d.last.y) >= ed.ui.wpaint.size * 0.2) {
+            d.last = s;
+            ed.weightDab(d.L, s, d.mode);
+          }
+          break;
         case 'mesh': {
           const q = apply(d.Mi, w.x, w.y), B = meshRect(d.L.props), A = d.A;
           // on a picture bent by bones, the pointer's move is taken back through the bones' turn
@@ -820,6 +849,7 @@ export function Stage() {
       {tool === 'brush' && <BrushBar />}
       {tool === 'bone' && <BoneBar />}
       {tool === 'wand' && <WandBar />}
+      {weighting && <WeightBar />}
       {dropping && <div id="dropzone">Drop pictures to add them as image layers</div>}
     </section>
   );

@@ -20,11 +20,27 @@ const segDist = (p: Pt2, a: Pt2, b: Pt2) => {
 
 const wcache = new WeakMap<SkinBone[], { key: string; w: Float64Array }>();
 
+/** Painted weights (see LayerProps.skinW) fit the picture's mesh and bones. */
+export const paintedOk = (P: LayerProps) => P.skinW.length > 0 && P.skinW.length === ((P.meshC | 0) + 1) * ((P.meshR | 0) + 1) * (P.skin.length + 1);
+
+const pcache = new WeakMap<number[], Float64Array>();
+
 /**
- * Weights of each bone at every mesh point, and last a weight for staying still (points farther from
- * every bone than the reach stay put): n points × (bones + 1), rows sum to 1.
+ * Weights of each bone at every mesh point, and last a weight for staying still: n points × (bones + 1),
+ * rows sum to 1. Painted by hand when there are painted weights that fit, else worked out (autoWeights).
  */
 export function skinWeights(P: LayerProps): Float64Array {
+  if (!paintedOk(P)) return autoWeights(P);
+  let w = pcache.get(P.skinW);
+  if (!w) pcache.set(P.skinW, (w = Float64Array.from(P.skinW)));
+  return w;
+}
+
+/**
+ * Weights worked out from the distances: a point follows the bones near it, more the nearer, and
+ * stays still when it is farther from every bone than the reach.
+ */
+export function autoWeights(P: LayerProps): Float64Array {
   const c = P.meshC | 0, r = P.meshR | 0, R = meshRect(P), B = P.skin, nb = B.length, k = nb + 1;
   const key = `${c},${r},${R.x},${R.y},${R.w},${R.h},${P.skinBlend},${P.skinReach}`;
   const hit = wcache.get(B);
@@ -119,3 +135,54 @@ export function skinLinear(doc: Doc, L: Layer, t: number, i: number): [number, n
   }
   return m as [number, number, number, number];
 }
+
+export type WeightMode = 'add' | 'sub' | 'smooth';
+
+/**
+ * One dab of the weight brush: `infl` (0 … 1 per mesh point) says how much of the dab each point gets.
+ * Add / sub raise or lower column `col` and scale the other columns so the row still sums to 1
+ * (taken away from one bone, weight goes to the others in the proportion the worked-out weights give);
+ * smooth pulls every point's whole row towards its neighbours'. Returns a new table.
+ */
+export function dabWeights(P: LayerProps, W: Float64Array, col: number, infl: Float64Array, mode: WeightMode, strength: number): Float64Array {
+  const c = P.meshC | 0, k = P.skin.length + 1, n = infl.length, out = Float64Array.from(W);
+  let A: Float64Array | null = null;
+  for (let i = 0; i < n; i++) {
+    const f = Math.max(0, Math.min(1, infl[i] * strength));
+    if (f < 1e-6) continue;
+    const o = i * k;
+    if (mode === 'smooth') {
+      const x = i % (c + 1), y = Math.floor(i / (c + 1)), nb: number[] = [];
+      if (x > 0) nb.push(i - 1);
+      if (x < c) nb.push(i + 1);
+      if (y > 0) nb.push(i - c - 1);
+      if (i + c + 1 < n) nb.push(i + c + 1);
+      for (let j = 0; j < k; j++) {
+        let m = W[o + j];
+        for (const q of nb) m += W[q * k + j];
+        out[o + j] = W[o + j] + (m / (nb.length + 1) - W[o + j]) * f;
+      }
+      continue;
+    }
+    const old = W[o + col], v = mode === 'add' ? old + (1 - old) * f : old * (1 - f), rest = 1 - v, others = 1 - old;
+    out[o + col] = v;
+    if (others > 1e-6) for (let j = 0; j < k; j++) { if (j !== col) out[o + j] = (W[o + j] / others) * rest; }
+    else {
+      // the point followed only this bone: share what is taken away as the worked-out weights would
+      A ??= autoWeights(P);
+      let s = 0;
+      for (let j = 0; j < k; j++) if (j !== col) s += A[o + j];
+      for (let j = 0; j < k; j++) if (j !== col) out[o + j] = s > 1e-9 ? (A[o + j] / s) * rest : j === k - 1 || (col === k - 1 && j === 0) ? rest : 0;
+    }
+  }
+  // keep rows summing to 1 against drift
+  for (let i = 0; i < n; i++) {
+    let s = 0;
+    for (let j = 0; j < k; j++) s += out[i * k + j];
+    if (s > 1e-9) for (let j = 0; j < k; j++) out[i * k + j] /= s;
+  }
+  return out;
+}
+
+/** A weight table as stored in a file (four decimals). */
+export const storeWeights = (W: ArrayLike<number>) => Array.from(W, (v) => Math.round(v * 1e4) / 1e4);

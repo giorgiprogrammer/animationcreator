@@ -16,7 +16,8 @@ import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, layerM
 import { setSymbolSource, usedBy } from '../core/symbolLib';
 import { breakInstance } from '../core/symbols';
 import { bonesOf, ikChain, isBone, jointPt, solveIK, tipLocal, tipWorld } from '../core/bones';
-import { fmtWarp, meshRect, parseWarp } from '../core/warp';
+import { fmtWarp, latticePt, meshRect, parseWarp } from '../core/warp';
+import { dabWeights, effWarp, paintedOk, skinWeights, storeWeights, type WeightMode } from '../core/skin';
 import { animProps, EFFECT_KEYS, hasAnim, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
 import type { Cut, SkinBone, AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
@@ -57,6 +58,10 @@ export interface UIState {
   /** mesh editing: a dragged point pulls its neighbours too */
   meshSoft: boolean;
   wand: WandOpts;
+  /** weight painting: the picture whose bone weights are painted, the column painted (a bone, or the last: stay still), and the brush */
+  weightPic: string | null;
+  weightCol: number;
+  wpaint: { mode: WeightMode; size: number; strength: number };
   /** the wand's current pick: the picture, the pixels picked (before growing) and the outline path made of them */
   wandSel: { pic: string; raw: Mask; path: string | null } | null;
   /** a fill running (0 … 1), else null */
@@ -160,7 +165,7 @@ class Editor {
     this.ui = {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
-      pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
+      pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, weightPic: null, weightCol: 0, wpaint: { mode: 'add', size: 60, strength: 0.5 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
       brush: { size: 6, color: '#ffffff', pressure: true, erase: false, steady: 0.45, hold: 2 }, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
       bones: { chain: 2, mode: 'pose' }, boneDraw: null, ikHover: null,
@@ -271,6 +276,7 @@ class Editor {
     }
     if (this.ui.editPath && (this.ui.sel.length !== 1 || this.ui.sel[0] !== this.ui.editPath)) this.ui.editPath = this.ui.editPt = null;
     if (this.ui.editMesh && (this.ui.sel.length !== 1 || this.ui.sel[0] !== this.ui.editMesh)) this.ui.editMesh = null;
+    if (this.ui.weightPic && (this.ui.sel.length !== 1 || this.ui.sel[0] !== this.ui.weightPic)) this.ui.weightPic = null;
     if (this.ui.crop && (this.ui.sel.length !== 1 || this.ui.sel[0] !== this.ui.crop)) this.ui.crop = null;
     this.changed();
   };
@@ -962,7 +968,7 @@ class Editor {
   selectClip = (id: string | null) => {
     this.ui.sel = [];
     this.ui.selKeys.clear();
-    this.ui.editPath = this.ui.editPt = this.ui.crop = this.ui.editMesh = null;
+    this.ui.editPath = this.ui.editPt = this.ui.crop = this.ui.editMesh = this.ui.weightPic = null;
     this.ui.clip = id && this.clipById(id) ? id : null;
     this.changed();
   };
@@ -1114,6 +1120,7 @@ class Editor {
     if (L.type !== 'image' || this.isLocked(L)) return;
     this.act(() => {
       L.props.meshC = L.props.meshR = n;
+      L.props.skinW = [];
       L.props.warp = '';
       delete L.tracks.warp;
     });
@@ -1125,6 +1132,7 @@ class Editor {
       L.props.meshC = L.props.meshR = 0;
       L.props.warp = '';
       L.props.skin = [];
+      L.props.skinW = [];
       delete L.tracks.warp;
     });
     this.exitMeshEdit();
@@ -1135,7 +1143,7 @@ class Editor {
     if (!L.props.meshC) return this.addMesh(L, 4);
     if (this.ui.tool !== 'select') this.setTool('select');
     this.ui.sel = [L.id];
-    this.ui.crop = this.ui.editPath = this.ui.editPt = null;
+    this.ui.crop = this.ui.editPath = this.ui.editPt = this.ui.weightPic = null;
     this.ui.editMesh = L.id;
     this.changed();
     this.toast('Bend the picture: drag the mesh points · Soft pulls the neighbours too · Esc or W when done');
@@ -1202,6 +1210,8 @@ class Editor {
     const moving = [...new Set(bones.filter((x) => !carry.has(x.O.id)).map((x) => x.O.name))];
     if (!moving.length)
       return this.toast('No bones cross this picture: lay it over the skeleton (parts in groups, pivots at the joints) and bind again');
+    const ids = P.skin.map((b) => b.id).join(), had = paintedOk(P);
+    let kept = false;
     this.act(() => {
       if (!P.meshC || (P.meshC < 6 && !P.warp && !L.tracks.warp?.length)) {
         P.meshC = P.meshR = 8;
@@ -1209,12 +1219,34 @@ class Editor {
         delete L.tracks.warp;
       }
       P.skin = bones.map((x): SkinBone => ({ id: x.O.id, a: x.a, b: x.b, k: [...mul(inv(worldMat(doc, x.O, t)) ?? ID, Wp)] as SkinBone['k'] }));
+      // painted weights stay when the same bones are bound again on the same mesh
+      kept = had && ids === P.skin.map((b) => b.id).join() && paintedOk(P);
+      if (!kept) P.skinW = [];
     });
-    this.toast(`Bound to ${moving.join(', ')} · turn ${moving.length > 1 ? 'them' : 'it'} and the picture bends · this pose is its rest pose`);
+    if (this.ui.weightPic === L.id && !paintedOk(P)) this.ui.weightCol = Math.min(this.ui.weightCol, P.skin.length);
+    this.toast(`Bound to ${moving.join(', ')} · turn ${moving.length > 1 ? 'them' : 'it'} and the picture bends · this pose is its rest pose${had ? (kept ? ' · painted weights kept' : ' · painted weights reset (other bones)') : ''}`);
   };
   unbindSkin = (L: Layer, id?: string) => {
     if (this.isLocked(L)) return;
-    this.act(() => { L.props.skin = id ? L.props.skin.filter((b) => b.id !== id) : []; });
+    const P = L.props, j = id ? P.skin.findIndex((b) => b.id === id) : -1;
+    this.act(() => {
+      if (j >= 0 && paintedOk(P)) {
+        // painted weights lose that bone's column; what it had goes to the rest of the row
+        const k = P.skin.length + 1, n = P.skinW.length / k, out: number[] = [];
+        for (let i = 0; i < n; i++) {
+          const row = P.skinW.slice(i * k, i * k + k);
+          row.splice(j, 1);
+          const s = row.reduce((a, b) => a + b, 0);
+          if (s > 1e-9) for (let q = 0; q < row.length; q++) row[q] /= s;
+          else row[row.length - 1] = 1;
+          out.push(...row);
+        }
+        P.skinW = storeWeights(out);
+      } else if (!id || j >= 0) P.skinW = [];
+      P.skin = id ? P.skin.filter((b) => b.id !== id) : [];
+    });
+    if (!P.skin.length) this.stopWeights();
+    else if (this.ui.weightPic === L.id) this.ui.weightCol = Math.min(this.ui.weightCol, P.skin.length);
   };
   setSkinReach = (L: Layer, v: number) => {
     if (this.isLocked(L)) return;
@@ -1223,6 +1255,60 @@ class Editor {
   setSkinBlend = (L: Layer, v: number) => {
     if (this.isLocked(L)) return;
     this.act(() => { L.props.skinBlend = v; });
+  };
+
+  /* ---------- painting bone weights ---------- */
+  /** The picture whose weights are being painted, while it still can be. */
+  weightLayer = () => {
+    const id = this.ui.weightPic, L = id ? this.byId(id) : undefined;
+    return L && L.type === 'image' && L.props.skin.length && L.props.meshC > 0 && !this.isLocked(L) && this.shown(L) ? L : null;
+  };
+  /** Paint how much each part of a bound picture follows each bone (starting from the worked-out weights). */
+  startWeights = (L: Layer | null = this.primary()) => {
+    if (!L || L.type !== 'image' || !L.props.skin.length) return this.toast('Bind a picture to bones first (Mesh › Bones), then paint its weights');
+    if (this.isLocked(L)) return this.toast('Unlock the layer to paint its weights');
+    if (this.ui.tool !== 'select') this.setTool('select');
+    this.ui.sel = [L.id];
+    this.ui.crop = this.ui.editPath = this.ui.editPt = this.ui.editMesh = null;
+    this.ui.weightPic = L.id;
+    const carry = new Set(ancestors(this.doc, L).map((A) => A.id)), j = L.props.skin.findIndex((b) => !carry.has(b.id) && this.byId(b.id));
+    this.ui.weightCol = this.ui.weightCol < L.props.skin.length + 1 && this.ui.weightCol > 0 ? this.ui.weightCol : Math.max(0, j);
+    this.changed();
+    this.toast('Paint where the picture follows the bone: red = fully, blue = not at all · Alt takes away · Shift smooths · Ctrl+click a bone to pick it · Esc when done');
+  };
+  stopWeights = () => {
+    if (!this.ui.weightPic) return;
+    this.ui.weightPic = null;
+    this.changed();
+  };
+  setWeightCol = (j: number) => { this.ui.weightCol = j; this.changed(); };
+  setWeightBrush = (patch: Partial<UIState['wpaint']>) => { Object.assign(this.ui.wpaint, patch); this.changed(); };
+  /** Screen positions of a picture's mesh points as shown now (bent by its bones). */
+  meshOnScreen = (L: Layer): Pt[] => {
+    const P = L.props, t = this.curT(), warp = effWarp(this.doc, L, t), M = this.worldMat(L, t), n = (P.meshC + 1) * (P.meshR + 1);
+    return Array.from({ length: n }, (_, i) => {
+      const q = apply(M, ...latticePt(P, warp, i));
+      return this.toScreen(q[0], q[1]);
+    });
+  };
+  /** One dab of the weight brush at screen point s. Call inside begin()/end(). */
+  weightDab = (L: Layer, s: Pt, mode: WeightMode) => {
+    const P = L.props, R = this.ui.wpaint.size, pts = this.meshOnScreen(L), infl = new Float64Array(pts.length);
+    let any = false;
+    pts.forEach((p, i) => {
+      const d = Math.hypot(p.x - s.x, p.y - s.y) / R;
+      if (d < 1) { infl[i] = (1 - d * d) * (1 - d * d); any = true; }
+    });
+    if (!any) return;
+    const col = Math.min(this.ui.weightCol, P.skin.length), f = this.ui.wpaint.strength * (mode === 'smooth' ? 0.6 : 0.3);
+    P.skinW = storeWeights(dabWeights(P, skinWeights(P), col, infl, mode, f));
+    this.changed();
+  };
+  /** Back to the weights worked out from the distances. */
+  resetWeights = (L: Layer) => {
+    if (this.isLocked(L) || !L.props.skinW.length) return;
+    this.act(() => { L.props.skinW = []; });
+    this.toast('Weights worked out from the bones again (Blend and Reach apply)');
   };
 
   /* ---------- cut out (pictures) ---------- */
@@ -2391,7 +2477,7 @@ class Editor {
   setTool = (t: Tool) => {
     if (this.ui.tool === 'pen' && t !== 'pen' && this.ui.pen) this.finishPen(false);
     if (t !== 'bone' && this.ui.boneDraw) this.finishBones();
-    if (t !== 'select') this.ui.editPath = this.ui.editPt = this.ui.crop = this.ui.editMesh = null;
+    if (t !== 'select') this.ui.editPath = this.ui.editPt = this.ui.crop = this.ui.editMesh = this.ui.weightPic = null;
     this.ui.tool = t;
     this.changed();
   };

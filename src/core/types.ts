@@ -103,6 +103,8 @@ export interface LayerProps {
   skinBlend: number;
   /** pictures: how far from its bones the picture follows them, in lengths of its longest bone (farther stays put) */
   skinReach: number;
+  /** pictures: weights painted by hand, (mesh points) × (bones + 1, the last for staying still), each row sums to 1; empty = worked out from the distances */
+  skinW: number[];
   /** groups drawn as bones: the bone's far end in the group's own space (0, 0 = not a drawn bone); it starts at the pivot */
   boneX: number;
   boneY: number;

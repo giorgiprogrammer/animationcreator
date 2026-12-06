@@ -1,4 +1,4 @@
-import { Eraser, Sparkles, Grid3x3, Scissors, Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Brush, Eraser, Sparkles, Grid3x3, Scissors, Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { sourceDur } from '../../core/audio';
@@ -14,6 +14,7 @@ import { isJoint } from '../../core/bones';
 import type { AnimKey, AudioClip, Ease, Fps, Layer, PlayMode, TransitionType } from '../../core/types';
 import { num } from '../../core/util';
 import { ed, type KeyEntry } from '../../state/editor';
+import { paintedOk } from '../../core/skin';
 import { replaceImageFile, replaceSoundFile } from '../../state/importFiles';
 import { useFrameTime, useVersion } from '../../state/hooks';
 import { TypeIcon } from '../icons';
@@ -352,6 +353,7 @@ const REACHES: [string, string][] = [['0.4', 'Near the bones'], ['0.75', 'Normal
 function SkinBox({ L }: { L: Layer }) {
   const P = L.props, dis = L.locked, parts = [...ed.skinParts(L)];
   const turning = parts.filter(([, p]) => !p.carries);
+  const painting = ed.ui.weightPic === L.id, painted = paintedOk(P), col = ed.ui.weightCol;
   return (
     <div className="skinbox">
       <h5><Bone size={13} /> Bones</h5>
@@ -367,16 +369,26 @@ function SkinBox({ L }: { L: Layer }) {
         <>
           <ul className="skinlist">
             {turning.map(([id, p]) => (
-              <li key={id} className={p.gone ? 'gone' : ''}>
+              <li key={id} className={(p.gone ? 'gone' : '') + (painting && P.skin[col]?.id === id ? ' on' : '')}
+                onClick={painting ? () => ed.setWeightCol(P.skin.findIndex((b) => b.id === id)) : undefined}>
                 <Bone size={12} /> <span>{p.name}</span>
                 <button type="button" className="ib" disabled={dis} title={`Stop following ${p.name}`} aria-label={`Unbind ${p.name}`} onClick={() => ed.unbindSkin(L, id)}>×</button>
               </li>
             ))}
           </ul>
-          <SelectField label="Blend" value={String(P.skinBlend)} disabled={dis}
+          <button type="button" className={'btn full' + (painting ? ' on' : '')} disabled={dis} aria-pressed={painting}
+            onClick={() => (painting ? ed.stopWeights() : ed.startWeights(L))}
+            title="Paint on the picture how much each part follows each bone (red = fully, blue = not at all)"><Brush size={14} /> {painting ? 'Painting weights… (Esc ends)' : 'Paint weights'}</button>
+          {painted && (
+            <div className="btnrow" style={{ alignItems: 'center', marginBottom: 8 }}>
+              <span className="note" style={{ margin: 0, flex: 1 }}>Painted by hand</span>
+              <button type="button" className="btn" disabled={dis} onClick={() => ed.resetWeights(L)} title="Drop the painted weights and work them out from the bones again (then Blend and Reach apply)">Auto weights</button>
+            </div>
+          )}
+          <SelectField label="Blend" value={String(P.skinBlend)} disabled={dis || painted}
             options={BLENDS.some(([v]) => +v === P.skinBlend) ? BLENDS : [...BLENDS, [String(P.skinBlend), String(P.skinBlend)]]}
             onChange={(v) => ed.setSkinBlend(L, +v)} />
-          <SelectField label="Reach" value={String(P.skinReach)} disabled={dis}
+          <SelectField label="Reach" value={String(P.skinReach)} disabled={dis || painted}
             options={REACHES.some(([v]) => +v === P.skinReach) ? REACHES : [...REACHES, [String(P.skinReach), String(P.skinReach)]]}
             onChange={(v) => ed.setSkinReach(L, +v)} />
           <div className="btnrow">
@@ -386,6 +398,7 @@ function SkinBox({ L }: { L: Layer }) {
           <p className="note">
             The picture bends with {turning.length ? turning.map(([, p]) => p.name).join(', ') : 'no bone any more'}.
             Blend: how far the bend spreads from each joint (Wide is softer). Reach: how far from the bones the picture follows them; farther it stays put.
+            Paint weights to set by hand where it follows which bone.
           </p>
         </>
       )}

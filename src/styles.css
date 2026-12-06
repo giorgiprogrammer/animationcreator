@@ -380,3 +380,7 @@ input[type=color]::-moz-color-swatch{border:1px solid rgba(255,255,255,.18);bord
 .skinlist li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .skinlist li.gone span{opacity:.5;text-decoration:line-through}
 .skinlist .ib{width:22px;height:22px;font-size:15px;line-height:1}
+.bb-sel{height:24px;max-width:150px;background:var(--bg2);color:var(--ink);border:1px solid var(--line2);border-radius:6px;font-size:12px;padding:0 4px}
+.bb-ramp{display:inline-block;width:44px;height:8px;border-radius:4px;flex:none}
+.skinlist li.on{outline:1.5px solid #ffd84d;outline-offset:-1.5px}
+.skinbox .btn.full{margin-bottom:8px}
