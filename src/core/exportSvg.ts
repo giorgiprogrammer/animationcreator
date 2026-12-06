@@ -41,7 +41,7 @@ export function shapeSVG(L: Layer, id = 'ms') {
     case 'text':
       return `<text text-anchor="middle" dominant-baseline="central" font-family="${esc(P.fontFamily)}, system-ui, sans-serif" font-size="${n(P.fontSize)}" font-weight="${esc(P.fontWeight)}"${st}>${esc(P.text)}</text>`;
     case 'path':
-      return `<path d="${pathD(P.pts, P.closed, P.smooth)}"${P.closed ? '' : ' fill="none"'}${st}/>`;
+      return `<path d="${pathD(P.pts, P.closed, P.smooth)}${P.closed ? P.subs.map((s) => ' ' + pathD(s, true, false)).join('') : ''}"${P.closed ? '' : ' fill="none"'}${st}/>`;
     case 'group':
     case 'camera':
       return '';

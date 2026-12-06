@@ -141,7 +141,7 @@ function SceneInspector() {
         <h4>Shortcuts</h4>
         <dl>
           {[
-            ['V R E S T P B H', 'Select, rectangle, ellipse, star, text, pen, brush, hand'],
+            ['V R E S T P B F H', 'Select, rectangle, ellipse, star, text, pen, brush, paint bucket, hand'],
             ['Space', 'Play / pause · hold and drag to pan'],
             ['K', 'Keyframe selected layers'],
             [', .', 'Step one frame · Shift jumps keyframes'],

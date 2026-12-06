@@ -87,7 +87,7 @@ export function geom(L: Layer, warp?: string): { path: Path2D; b: Bounds } {
       return { path, b: { x: -P.w / 2, y: -P.h / 2, w: P.w, h: P.h } };
     }
     case 'path': {
-      const path = new Path2D(pathD(P.pts, P.closed, P.smooth));
+      const path = new Path2D(pathD(P.pts, P.closed, P.smooth) + (P.closed ? P.subs.map((s) => ' ' + pathD(s, true, false)).join('') : ''));
       if (!P.pts.length) return { path, b: { x: 0, y: 0, w: 0, h: 0 } };
       const xs = P.pts.map((p) => p[0]), ys = P.pts.map((p) => p[1]), x0 = Math.min(...xs), y0 = Math.min(...ys);
       return { path, b: { x: x0, y: y0, w: Math.max(...xs) - x0, h: Math.max(...ys) - y0 } };

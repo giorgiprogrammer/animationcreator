@@ -3,6 +3,7 @@ import { steady, type Sample } from '../../core/brush';
 import { BrushBar } from './BrushBar';
 import { BoneBar } from './BoneBar';
 import { WandBar } from './WandBar';
+import { BucketBar } from './BucketBar';
 import { WeightBar } from './WeightBar';
 import type { WeightMode } from '../../core/skin';
 import { boneAt } from './bonesView';
@@ -37,7 +38,8 @@ const TOOL_HINT: Partial<Record<Tool, string>> = {
   ellipse: 'Drag to draw an ellipse · hold Shift for a circle',
   star: 'Drag to draw a star · hold Shift to keep it even',
   text: 'Click on the stage to place a text layer',
-  brush: 'Draw · Alt + drag erases strokes · strokes collect in one drawing · New frame for frame-by-frame',
+  brush: 'Draw · Alt + drag erases · strokes collect in one drawing · New frame for frame-by-frame',
+  bucket: 'Click inside a closed area to fill it with the colour · click a fill again to recolour it · Gap closes small gaps in the lines',
   bone: 'Drag a hand, a foot or a bone: the joints above it bend · drag the body to move the whole character · pinned parts stay put',
   hand: 'Drag to pan · Ctrl + wheel to zoom',
 };
@@ -61,7 +63,7 @@ type Drag =
   | { k: 'marquee' }
   | { k: 'weights'; L: Layer; mode: WeightMode; last: Pt }
   | { k: 'brush'; end: Sample }
-  | { k: 'erase'; last: Pt }
+  | { k: 'erase'; last: Pt; cut: boolean }
   /** dragging on the motion path; Mi: artboard → the layer's parent space at that key */
   | { k: 'motion'; L: Layer; h: Exclude<MotionHit, { k: 'trail' }>; Mi: Mat; free: boolean };
 
@@ -350,13 +352,19 @@ export function Stage() {
       const tool = ed.ui.tool;
       if (tool === 'pen') return penClick(w, s);
       if (tool === 'wand') return ed.wandClick(w, e.shiftKey ? 'add' : e.altKey ? 'sub' : 'new');
+      if (tool === 'bucket') {
+        ed.pauseIfPlaying();
+        return ed.bucketClick(w);
+      }
       if (tool === 'brush') {
         ed.pauseIfPlaying();
         if (e.altKey || ed.ui.brush.erase) {
           ed.begin();
           ed.dragging = true;
-          drag = { k: 'erase', last: w };
-          ed.eraseAt(w.x, w.y);
+          const cut = ed.ui.brush.eraseMode === 'cut';
+          drag = { k: 'erase', last: w, cut };
+          if (cut) ed.eraseSeg(w, w);
+          else ed.eraseAt(w.x, w.y);
         } else {
           ed.ui.stroke = [{ x: w.x, y: w.y, p: pressureOf(e) }];
           drag = { k: 'brush', end: ed.ui.stroke[0] };
@@ -589,6 +597,13 @@ export function Stage() {
           break;
         }
         case 'erase':
+          if (d.cut) {
+            if (Math.hypot(w.x - d.last.x, w.y - d.last.y) * ed.ui.zoom < 1.5) break;
+            ed.eraseSeg(d.last, w);
+            d.last = w;
+            ed.redraw();
+            break;
+          }
           // test along the way from the last point, so a quick swipe misses nothing
           for (let i = 1, n = Math.min(48, Math.max(1, Math.ceil(Math.hypot(w.x - d.last.x, w.y - d.last.y) / Math.max(1, ed.ui.brush.size / 3)))); i <= n; i++)
             ed.eraseAt(d.last.x + ((w.x - d.last.x) * i) / n, d.last.y + ((w.y - d.last.y) * i) / n);
@@ -844,11 +859,12 @@ export function Stage() {
   return (
     <section id="stage" ref={wrap} aria-label="Stage">
       <canvas id="cv" ref={cvRef} />
-      {(cropping || editing || TOOL_HINT[tool]) && <div id="hint" className={(tool === 'brush' || tool === 'bone') && !cropping && !editing ? 'below' : undefined}>{cropping ? CROP_HINT : editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
+      {(cropping || editing || TOOL_HINT[tool]) && <div id="hint" className={(tool === 'brush' || tool === 'bucket' || tool === 'bone') && !cropping && !editing ? 'below' : undefined}>{cropping ? CROP_HINT : editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
       <div id="hud" ref={hudRef} />
       {tool === 'brush' && <BrushBar />}
       {tool === 'bone' && <BoneBar />}
       {tool === 'wand' && <WandBar />}
+      {tool === 'bucket' && <BucketBar />}
       {weighting && <WeightBar />}
       {dropping && <div id="dropzone">Drop pictures to add them as image layers</div>}
     </section>

@@ -3,6 +3,8 @@ import { transOf } from '../core/program';
 import { strokeOutline, type Sample } from '../core/brush';
 import { onAssetChange, getAsset } from '../core/assets';
 import { fillRegion } from '../core/fill';
+import { capsule, cutShape } from '../core/vecErase';
+import { bucketRegion, signedArea } from '../core/bucket';
 import { growMask, maskCount, maskOutline, pixelsOf, shownMask, solidPiece, wandSelect, type Mask } from '../core/wand';
 import { characterDoc } from '../core/demoCharacter';
 import { clipAssetsReady, cloneLayers, makeClip, type Clip, type KeyItem } from '../core/clipboard';
@@ -12,7 +14,7 @@ import { audioSig, audioTime, bufferFor, playAudio, scrubAudio, setMuted, source
 import { frameLoudness, shapeFrames } from '../core/lipsync';
 import { cropOf, geom, imageHit, localToSrc, srcToLocal, pictureRect, pointInPath, pointInStroke, type Bounds } from '../core/geometry';
 import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, scaleOf, type Mat } from '../core/mat';
-import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, layerMat, lockedIn, orderLayers, parentMat, placeAll, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
+import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, layerMat, lockedIn, orderLayers, parentMat, placeAll, shownChild, shownIn, treeOf, worldMat, type Placed } from '../core/scene';
 import { setSymbolSource, usedBy } from '../core/symbolLib';
 import { breakInstance } from '../core/symbols';
 import { bonesOf, ikChain, isBone, jointPt, solveIK, tipLocal, tipWorld } from '../core/bones';
@@ -23,12 +25,13 @@ import type { Cut, SkinBone, AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, 
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
-export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'wand' | 'brush' | 'bone' | 'hand';
+export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'wand' | 'brush' | 'bucket' | 'bone' | 'hand';
 /** Magic wand options: how alike pixels must be (0–100), only connected ones, and how far the outline grows (px). */
 export interface WandOpts { tol: number; contiguous: boolean; grow: number }
 /** A pinned part held at a point while the body above it moves. */
 export interface Hold { P: Layer; local: Pt2; target: Pt2; chain: Layer[] }
-export interface BrushOpts { size: number; color: string; pressure: boolean; erase: boolean; steady: number; hold: number }
+/** eraseMode: cut takes the eraser's path out of strokes and fills (pieces and holes stay); whole removes every line it touches */
+export interface BrushOpts { size: number; color: string; pressure: boolean; erase: boolean; eraseMode: 'cut' | 'whole'; steady: number; hold: number }
 /** The Help window's language: the one picked before, else Georgian. */
 function helpLang(): 'ka' | 'en' {
   try {
@@ -67,6 +70,8 @@ export interface UIState {
   /** mesh editing: a dragged point pulls its neighbours too */
   meshSoft: boolean;
   wand: WandOpts;
+  /** paint bucket: gaps in the lines up to this many screen pixels are closed (0: none) */
+  bucketGap: number;
   /** the Help window: the topic shown (null = closed); the guided tour: the step lit up; the guide's language */
   help: string | null;
   tour: { i: number; back: string | null } | null;
@@ -179,7 +184,7 @@ class Editor {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
       pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, help: null, tour: null, helpLang: helpLang(), weightPic: null, weightCol: 0, wpaint: { mode: 'add', size: 60, strength: 0.5 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
-      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, steady: 0.45, hold: 2 }, stroke: null, drawTarget: null,
+      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, eraseMode: 'cut', steady: 0.45, hold: 2 }, bucketGap: 3, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
       bones: { chain: 2, mode: 'pose' }, boneDraw: null, ikHover: null,
     };
@@ -2290,6 +2295,7 @@ class Editor {
     if (patch.color !== undefined && isHex(patch.color)) b.color = patch.color.toLowerCase();
     if (patch.pressure !== undefined) b.pressure = !!patch.pressure;
     if (patch.erase !== undefined) b.erase = !!patch.erase;
+    if (patch.eraseMode === 'cut' || patch.eraseMode === 'whole') b.eraseMode = patch.eraseMode;
     if (patch.steady !== undefined) b.steady = clamp(patch.steady, 0, 0.9);
     if (patch.hold !== undefined) b.hold = clamp(Math.round(patch.hold), 1, 12);
     this.changed();
@@ -2362,6 +2368,159 @@ class Editor {
     this.pruneSel();
     this.changed();
     return true;
+  };
+  /** Can the cutting eraser take bites out of `L`? Filled outlines without a line round them: brush strokes, fills. */
+  private cuttable = (L: Layer) => L.type === 'path' && L.props.closed && !L.props.smooth && L.props.strokeWidth <= 0 && L.props.pts.length >= 3;
+  /**
+   * The eraser that cuts: the brush's circle dragged from a to b (world) is taken out of the strokes
+   * and fills under it. A stroke cut through becomes two; a dab in the middle of a blob leaves a hole.
+   * Call inside begin/end.
+   */
+  eraseSeg = (a: Pt, b: Pt) => {
+    const r = Math.max(0.5, this.ui.brush.size / 2), pl = placeAll(this.doc, this.curT(), this.swapPreview());
+    const cutW = capsule([a.x, a.y], [b.x, b.y], r, clamp(Math.round((r * this.ui.zoom) / 2), 6, 16));
+    const out: Layer[] = [];
+    let hit = false;
+    for (const L of this.doc.layers) {
+      out.push(L);
+      if (!this.cuttable(L)) continue;
+      const p = pl.get(L.id)!, Mi = p.visible && !p.locked ? inv(p.M) : null;
+      if (!Mi) continue;
+      const k = Math.max(scaleOf(p.M), 1e-3), P = L.props;
+      const res = cutShape([P.pts, ...P.subs], cutW.map(([x, y]) => apply(Mi, x, y)), 0.25 / (k * k));
+      if (!res) continue;
+      hit = true;
+      if (!res.length) {
+        out.pop();
+        continue;
+      }
+      P.pts = res[0][0];
+      P.subs = res[0].slice(1);
+      // the other pieces: copies of the stroke, right under it
+      for (const s of res.slice(1)) {
+        const [C] = cloneLayers([L]);
+        C.props.pts = s[0];
+        C.props.subs = s.slice(1);
+        out.push(C);
+      }
+    }
+    if (!hit) return false;
+    this.doc.layers = out;
+    this.pruneSel();
+    this.changed();
+    return true;
+  };
+  setBucketGap = (px: number) => {
+    this.ui.bucketGap = clamp(Math.round(px), 0, 40);
+    this.changed();
+  };
+  /** The paint bucket's fills under world point w (topmost first), that can be changed. */
+  private fillsAt(w: Pt, pl: Map<string, Placed>) {
+    return this.doc.layers.filter((L) => {
+      if (L.type !== 'path' || !L.props.bucket) return false;
+      const p = pl.get(L.id)!, Mi = p.visible && !p.locked ? inv(p.M) : null;
+      if (!Mi) return false;
+      const [x, y] = apply(Mi, w.x, w.y);
+      return pointInPath(geom(L).path, x, y);
+    });
+  }
+  /**
+   * Paint bucket: fill the area around w that the lines close in, in the brush colour. The fill goes
+   * under the lines it fills, as a shape of its own (holes left for what it surrounds). Clicking a fill
+   * of the same area again gives it the new colour.
+   */
+  bucketClick = (w: Pt) => {
+    const t = this.curT(), pl = placeAll(this.doc, t, this.swapPreview()), color = this.ui.brush.color;
+    const lines: Placed[] = [];
+    // the area worked on: the stage and everything drawn
+    let x0 = 0, y0 = 0, x1 = this.doc.width, y1 = this.doc.height;
+    for (let i = this.doc.layers.length - 1; i >= 0; i--) {
+      const L = this.doc.layers[i], p = pl.get(L.id)!;
+      if (!p.visible || L.type === 'group' || L.type === 'camera' || L.type === 'image' || (L.type === 'path' && L.props.bucket)) continue;
+      lines.push(p);
+      const b = geom(L).b, e = L.props.strokeWidth / 2 + 1;
+      for (const [x, y] of [[b.x - e, b.y - e], [b.x + b.w + e, b.y - e], [b.x - e, b.y + b.h + e], [b.x + b.w + e, b.y + b.h + e]]) {
+        const q = apply(p.M, x, y);
+        x0 = Math.min(x0, q[0]);
+        y0 = Math.min(y0, q[1]);
+        x1 = Math.max(x1, q[0]);
+        y1 = Math.max(y1, q[1]);
+      }
+    }
+    const z = this.ui.zoom, m = 4 / z;
+    const area = { x: x0 - m, y: y0 - m, w: x1 - x0 + 2 * m, h: y1 - y0 + 2 * m };
+    const r = bucketRegion(w.x, w.y, area, { gap: this.ui.bucketGap / z, res: clamp(z * 1.5, 1, 4), lines });
+    if (r.k === 'line') return this.toast('That is a line: click inside the area to fill');
+    if (r.k === 'open') {
+      return this.toast(this.ui.bucketGap < 16
+        ? 'This area is not closed: close the gap in its line, or pick a bigger Gap'
+        : 'This area is not closed: a line around it has a gap too wide to close');
+    }
+    const worldArea = (o: Pt2[], hs: Pt2[][]) => Math.abs(signedArea(o)) - hs.reduce((s, h) => s + Math.abs(signedArea(h)), 0);
+    const want = worldArea(r.outer, r.holes);
+    // a fill already there: the same area gets the new colour; a smaller area inside it gets a fill of its own on top
+    const old = this.fillsAt(w, pl)[0];
+    if (old) {
+      const M = pl.get(old.id)!.M, toW = (q: Pt2): Pt2 => apply(M, q[0], q[1]);
+      const have = worldArea(old.props.pts.map(toW), old.props.subs.map((s) => s.map(toW)));
+      if (Math.abs(have - want) < 0.08 * Math.max(have, want)) {
+        if (old.props.fill === color) return this.toast('Already filled with this colour: pick another colour to change it');
+        this.act(() => { old.props.fill = color; });
+        return this.toast('Fill recoloured');
+      }
+    }
+    // where it goes: under the lines that close it in (the group most of them are in), else in the current drawing
+    let at: { parent: Layer | null; i: number } | null = old ? { parent: old.parent ? this.byId(old.parent) ?? null : null, i: this.doc.layers.indexOf(old) } : null;
+    if (!at) {
+      const near = new Map<string, number>(), step = Math.max(1, Math.floor(r.outer.length / 160)), slack = 3 / z;
+      for (const p of lines) {
+        if (p.L.type === 'text' || this.isLocked(p.L)) continue;
+        const Mi = inv(p.M);
+        if (!Mi) continue;
+        const g = geom(p.L), k = Math.max(scaleOf(p.M), 1e-3), sw = p.L.props.strokeWidth + (2 * slack) * k;
+        let n = 0;
+        for (let i = 0; i < r.outer.length; i += step) {
+          const [x, y] = apply(Mi, r.outer[i][0], r.outer[i][1]);
+          if ((p.L.props.closed || p.L.type !== 'path') && pointInPath(g.path, x, y) || pointInStroke(g.path, x, y, sw)) n++;
+        }
+        if (n) near.set(p.L.id, n);
+      }
+      const byParent = new Map<string, number>();
+      for (const [id, n] of near) {
+        const par = this.byId(id)!.parent ?? '';
+        byParent.set(par, (byParent.get(par) ?? 0) + n);
+      }
+      const best = [...byParent].sort((a, b) => b[1] - a[1])[0];
+      const par = best && best[0] ? this.byId(best[0]) ?? null : null;
+      if (best && !(par && (par.props.swapMode || this.isLocked(par)))) {
+        // under the lowest of those lines in that group
+        let i = -1;
+        for (const id of near.keys()) if ((this.byId(id)!.parent ?? '') === best[0]) i = Math.max(i, this.doc.layers.indexOf(this.byId(id)!));
+        at = { parent: par, i: i + 1 };
+      }
+    }
+    let made: Layer | null = null;
+    this.act(() => {
+      if (!at) {
+        // the bottom of the current drawing
+        const G = this.drawingTarget(w.x, w.y), kids = descendants(this.doc, G.id);
+        at = { parent: G, i: kids.length ? Math.max(...kids.map((l) => this.doc.layers.indexOf(l))) + 1 : this.doc.layers.indexOf(G) + 1 };
+      }
+      const Mi = (at.parent && inv(this.worldMat(at.parent))) || ID;
+      const loc = (q: Pt2): Pt2 => apply(Mi, q[0], q[1]) as Pt2;
+      const outer = r.outer.map(loc), holes = r.holes.map((h) => h.map(loc));
+      const xs = outer.map((q) => q[0]), ys = outer.map((q) => q[1]);
+      const cx = num((Math.min(...xs) + Math.max(...xs)) / 2, 2), cy = num((Math.min(...ys) + Math.max(...ys)) / 2, 2);
+      const rel = (q: Pt2): Pt2 => [num(q[0] - cx, 2), num(q[1] - cy, 2)];
+      const L = mkLayer('path', {
+        x: cx, y: cy, pts: outer.map(rel), subs: holes.map((h) => h.map(rel)),
+        closed: true, smooth: false, fill: color, strokeWidth: 0, bucket: true,
+      }, this.layerName('Fill'));
+      if (at.parent) L.parent = at.parent.id;
+      this.doc.layers.splice(at.i, 0, L);
+      made = L;
+    });
+    if (made) this.toast(r.holes.length ? `Filled · ${r.holes.length} hole${r.holes.length > 1 ? 's' : ''} left for what is inside` : 'Filled');
   };
   /**
    * Drawing frame by frame: when the playhead moves, a selected frame of a swap group gives way to

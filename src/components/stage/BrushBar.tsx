@@ -10,9 +10,15 @@ export function BrushBar() {
     <div id="brushbar" role="toolbar" aria-label="Brush options" onPointerDown={(e) => e.stopPropagation()}>
       <div className="seg2 sm">
         <button className={!B.erase ? 'on' : ''} aria-pressed={!B.erase} onClick={() => ed.setBrush({ erase: false })} title="Brush"><Brush size={14} /></button>
-        <button className={B.erase ? 'on' : ''} aria-pressed={B.erase} onClick={() => ed.setBrush({ erase: true })} title="Eraser: drag over strokes to remove them (or hold Alt)"><Eraser size={14} /></button>
+        <button className={B.erase ? 'on' : ''} aria-pressed={B.erase} onClick={() => ed.setBrush({ erase: true })} title="Eraser: drag over strokes to rub them out (or hold Alt)"><Eraser size={14} /></button>
       </div>
-      <input type="color" value={B.color} onChange={(e) => ed.setBrush({ color: e.target.value })} aria-label="Brush colour" title="Brush colour" />
+      {B.erase && (
+        <div className="seg2 sm" role="group" aria-label="Eraser mode">
+          <button className={B.eraseMode === 'cut' ? 'on' : ''} aria-pressed={B.eraseMode === 'cut'} onClick={() => ed.setBrush({ eraseMode: 'cut' })} title="Rub out only where the eraser goes: a stroke cut through becomes two pieces, a dab inside a shape leaves a hole (brush strokes and fills)">Cut</button>
+          <button className={B.eraseMode === 'whole' ? 'on' : ''} aria-pressed={B.eraseMode === 'whole'} onClick={() => ed.setBrush({ eraseMode: 'whole' })} title="Remove every whole line the eraser touches (any path, pen lines too)">Whole</button>
+        </div>
+      )}
+      {!B.erase && <input type="color" value={B.color} onChange={(e) => ed.setBrush({ color: e.target.value })} aria-label="Brush colour" title="Brush colour" />}
       <label className="bb-size" title="Brush size ([ and ] with Shift)">
         <input type="range" min={1} max={80} step={0.5} value={B.size} onChange={(e) => ed.setBrush({ size: +e.target.value })} aria-label="Brush size" />
         <span>{B.size}</span>

@@ -59,7 +59,7 @@ export function baseProps(type: LayerType): LayerProps {
     fill: '#5b8cff', stroke: '#ffffff', strokeWidth: 0, w: 120, h: 120,
     radius: 0, points: 5, inner: 0.45,
     text: 'Text', fontSize: 48, fontWeight: 700, fontFamily: 'Inter',
-    pts: [], closed: false, smooth: false,
+    pts: [], closed: false, smooth: false, subs: [], bucket: false,
     asset: '', flipX: false, flipY: false, swapMode: false, swap: '', cropX: 0, cropY: 0, cropW: 1, cropH: 1,
     blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0, shake: 0, shakeSpeed: 8, orient: false,
     symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90, clips: [], holes: [], meshC: 0, meshR: 0, warp: '', skin: [], skinBlend: 4, skinReach: 0.75, skinW: [], boneX: 0, boneY: 0,
@@ -204,6 +204,10 @@ export function normalize(input: unknown): Doc {
       else if (typeof bv === 'boolean') out[key] = !!v;
       else if (key === 'pts')
         out.pts = Array.isArray(v) ? v.filter((p) => Array.isArray(p) && p.length >= 2).map((p) => [+p[0] || 0, +p[1] || 0]) : [];
+      else if (key === 'subs')
+        out.subs = Array.isArray(v)
+          ? v.filter((r) => Array.isArray(r)).slice(0, 500).map((r: unknown[]) => r.filter((p) => Array.isArray(p) && p.length >= 2).map((p) => [+(p as number[])[0] || 0, +(p as number[])[1] || 0] as Pt2)).filter((r) => r.length >= 3)
+          : [];
       else if (key === 'fill' || key === 'stroke') out[key] = isHex(v) ? v.toLowerCase() : bv;
       else if (key === 'clips' || key === 'holes') out[key] = cutsOf(v);
       else if (key === 'warp') out.warp = cleanWarp(v);

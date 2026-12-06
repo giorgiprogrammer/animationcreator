@@ -1,6 +1,6 @@
 import {
   Brush, ClipboardPaste, Copy, Download, FilePlus, Film, Scissors, ImagePlus, MonitorPlay, Music, Video, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
-  SlidersHorizontal, Undo2, ZoomIn, ZoomOut, Package, Bone, WandSparkles, CircleHelp, Gamepad2, type LucideIcon,
+  SlidersHorizontal, Undo2, ZoomIn, ZoomOut, Package, Bone, WandSparkles, CircleHelp, Gamepad2, PaintBucket, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ed, type Tool } from '../state/editor';
@@ -20,6 +20,7 @@ const TOOLS: [Tool, LucideIcon, string][] = [
   ['pen', PenTool, 'Pen / path (P)'],
   ['wand', WandSparkles, 'Magic wand (Q): click a picture to outline the pixels that look alike · Shift adds · Alt takes away'],
   ['brush', Brush, 'Brush (B) · Alt erases'],
+  ['bucket', PaintBucket, 'Paint bucket (F): click inside a closed area to fill it'],
   ['bone', Bone, 'Bones (J): drag a hand or a foot and the arm or leg bends'],
   ['hand', Hand, 'Hand / pan (H, or hold Space)'],
 ];

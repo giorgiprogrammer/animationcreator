@@ -1,6 +1,6 @@
 import {
   Bone, Brush, Camera, Clapperboard, Download, Film, Hand, ImagePlus, Keyboard, Layers, LifeBuoy, Mic, MousePointer2, PenTool,
-  Rocket, Sparkles, Square, Circle, Star, Type, Video, WandSparkles, type LucideIcon,
+  Rocket, Sparkles, Square, Circle, Star, Type, Video, WandSparkles, PaintBucket, type LucideIcon,
 } from 'lucide-react';
 
 /*
@@ -66,7 +66,7 @@ export const TOUR: TourStep[] = [
     title: t('ხელსაწყოები', 'Tools'),
     text: t(
       'რასაც სცენაზე მაუსით აკეთებ, აქ არჩეულ ხელსაწყოზეა დამოკიდებული: მონიშვნა და გადატანა, ფორმები, ტექსტი, Pen, ჯადოსნური ჯოხი, ფუნჯი, ძვლები, ხელი (სცენის გადაწევა), სურათის იმპორტი და კამერა. მიიტანე მაუსი ღილაკზე და ნახავ სახელს და კლავიშს. სანამ არ იცი რა აირჩიო, დარჩი **Select**-ზე ([[V]]).',
-      'What the mouse does on the stage depends on the tool picked here: select and move, shapes, text, pen, magic wand, brush, bones, hand (pan), import picture and camera. Hover a button to see its name and key. When in doubt, use **Select** ([[V]]).',
+      'What the mouse does on the stage depends on the tool picked here: select and move, shapes, text, pen, magic wand, brush, paint bucket, bones, hand (pan), import picture and camera. Hover a button to see its name and key. When in doubt, use **Select** ([[V]]).',
     ),
   },
   {
@@ -199,7 +199,8 @@ export const TOPICS: Topic[] = [
         [Type, 'T', t('ტექსტი', 'Text'), t('დააწკაპუნე სცენაზე და ტექსტი Inspector-ში ჩაწერე.', 'Click on the stage and type the text in the Inspector.')],
         [PenTool, 'P', t('Pen (კალამი)', 'Pen'), t('დააწკაპუნე წერტილ-წერტილ. პირველ წერტილზე დაწკაპუნება ფორმას ხურავს, [[Enter]] ან ორმაგი კლიკი ღიად ასრულებს. ფორმებისთვის, სურათიდან ნაწილის შემოსახაზად და მოძრაობის გზისთვის.', 'Click point by point. Clicking the first point closes the shape, [[Enter]] or a double-click ends it open. For shapes, for outlining a part of a picture and for motion paths.')],
         [WandSparkles, 'Q', t('ჯადოსნური ჯოხი', 'Magic wand'), t('დააწკაპუნე სურათზე: ერთნაირი ფერის ნაწილი თავისით შემოიხაზება. [[Shift]] უმატებს, [[Alt]] აკლებს. მერე Cut out / Copy out / Erase.', 'Click a picture: the area of similar colour is outlined by itself. [[Shift]] adds, [[Alt]] takes away. Then Cut out / Copy out / Erase.')],
-        [Brush, 'B', t('ფუნჯი', 'Brush'), t('ხელით ხატვა. [[Alt]] შლის. ზემოთ ზოლში ფერი, ზომა, New frame (კადრ-კადრით ხატვა).', 'Draw by hand. [[Alt]] erases. The bar above has colour, size, New frame (frame-by-frame).')],
+        [Brush, 'B', t('ფუნჯი', 'Brush'), t('ხელით ხატვა. [[Alt]] შლის: **Cut** მხოლოდ იმას შლის, სადაც საშლელი გაივლის, **Whole** მთელ ხაზს. ზემოთ ზოლში ფერი, ზომა, New frame (კადრ-კადრით ხატვა).', 'Draw by hand. [[Alt]] erases: **Cut** rubs out only where the eraser goes, **Whole** removes the whole line. The bar above has colour, size, New frame (frame-by-frame).')],
+        [PaintBucket, 'F', t('ვედრო (შევსება)', 'Paint bucket'), t('დააწკაპუნე ჩაკეტილ ადგილში და ის ფერით შეივსება. შევსებაზე ხელახლა დაწკაპუნება ფერს უცვლის. **Gap** ხაზებში პატარა ღიობებს ხურავს.', 'Click inside a closed area and it fills with the colour. Clicking a fill again recolours it. **Gap** closes small gaps in the lines.')],
         [Bone, 'J', t('ძვლები', 'Bones'), t('**Pose**: გადაათრიე ხელი ან ფეხი და მკლავი / ფეხი თავისით მოიხრება. **Draw**: სურათზე სახსრებზე დააწკაპუნე და ძვლები დაიხატება.', '**Pose**: drag a hand or a foot and the arm / leg bends by itself. **Draw**: click the joints on a picture and bones are drawn.')],
         [Hand, 'H', t('ხელი', 'Hand'), t('სცენის გადაწევა. იგივე: [[Space]]-ის დაჭერით გადათრევა, ან მაუსის ბორბალი.', 'Pan the stage. Same: hold [[Space]] and drag, or use the wheel.')],
         [ImagePlus, 'I', t('სურათის იმპორტი', 'Import picture'), t('სურათის ფაილის არჩევა. ასევე შეგიძლია სურათი სცენაზე ჩააგდო ან ჩასვა ([[Ctrl+V]]).', 'Pick a picture file. You can also drop a picture on the stage or paste it ([[Ctrl+V]]).')],
@@ -308,6 +309,8 @@ export const TOPICS: Topic[] = [
     blocks: [
       { k: 'list', items: [
         t('**ფუნჯი** ([[B]]): ხატე სცენაზე. ზოლზე ფერი, ზომა ([[{]] [[}]]), Pressure (პლანშეტის კალამი), ხაზის მოსწორება. [[Alt]] შლის.', '**Brush** ([[B]]): draw on the stage. The bar has colour, size ([[{]] [[}]]), pressure (tablet pen), smoothing. [[Alt]] erases.'),
+        t('**საშლელი** (ზოლის ღილაკი ან [[Alt]]): **Cut** რეჟიმში მხოლოდ იმ ადგილს შლის, სადაც გაივლის: გადაჭრილი ხაზი ორ ნაწილად იყოფა, შუაში წაშლა ხვრელს ტოვებს. **Whole** მთელ ხაზს შლის (Pen-ის ხაზებსაც).', '**Eraser** (bar button or [[Alt]]): **Cut** rubs out only where it goes: a line cut through becomes two pieces, rubbing inside a shape leaves a hole. **Whole** removes the whole line (pen lines too).'),
+        t('**ვედრო** ([[F]]): დააწკაპუნე ხაზებით შემოსაზღვრულ ადგილში და შეივსება ფუნჯის ფერით. შევსება ხაზების ქვეშ ჯდება, შიგნით არსებულ ნაწილებს (თვალებს) ხვრელად ტოვებს. თუ ადგილი ღიაა, აირჩიე უფრო დიდი **Gap**. შევსებაზე სხვა ფერით დაწკაპუნება ფერს უცვლის.', '**Paint bucket** ([[F]]): click inside an area the lines close in and it fills with the brush colour. The fill sits under the lines and leaves what is inside (eyes) as holes. If the area is open, pick a bigger **Gap**. Clicking a fill with another colour recolours it.'),
         t('შტრიხები ერთ ნახატში (Drawing) გროვდება. **New drawing** ახალს იწყებს.', 'Strokes collect in one drawing. **New drawing** starts a new one.'),
       ] },
       { k: 'h', t: t('კადრ-კადრით ანიმაცია', 'Frame-by-frame animation') },
@@ -399,7 +402,7 @@ export const TOPICS: Topic[] = [
         ['Del', t('წაშლა', 'Delete')],
         ['Esc', t('რეჟიმიდან გამოსვლა / მონიშვნის მოხსნა', 'Leave a mode / deselect')],
         ['V R E S T P', t('Select, მართკუთხედი, ელიფსი, ვარსკვლავი, ტექსტი, Pen', 'Select, rectangle, ellipse, star, text, pen')],
-        ['Q B J H', t('ჯადოსნური ჯოხი, ფუნჯი, ძვლები, ხელი', 'Magic wand, brush, bones, hand')],
+        ['Q B F J H', t('ჯადოსნური ჯოხი, ფუნჯი, ვედრო, ძვლები, ხელი', 'Magic wand, brush, paint bucket, bones, hand')],
         ['I', t('სურათის იმპორტი', 'Import picture')],
         ['Space', t('დაკვრა / პაუზა (დაჭერით და თრევით: სცენის გადაწევა)', 'Play / pause (hold and drag: pan)')],
         ['Home / End', t('დასაწყისი / დასასრული', 'Start / end')],

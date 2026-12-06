@@ -61,6 +61,10 @@ export interface LayerProps {
   pts: Pt2[];
   closed: boolean;
   smooth: boolean;
+  /** paths: more closed outlines drawn with it, wound the other way round, so they are holes (erased bits, the eyes in a fill) */
+  subs: Pt2[][];
+  /** paths: made by the paint bucket (left out of the lines the next fill looks for) */
+  bucket: boolean;
   /** image layers: id of the image in the asset store */
   asset: string;
   flipX: boolean;
