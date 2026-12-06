@@ -5,13 +5,21 @@ import { BoneBar } from './BoneBar';
 import { boneAt } from './bonesView';
 import { meshHover, meshPtAt } from './meshView';
 import { meshRect } from '../../core/warp';
+import { effWarp, skinLinear } from '../../core/skin';
+
+/** Inverse of a 2 × 2 matrix [a, b, c, d] (columns), or null. */
+const inv2 = (m: [number, number, number, number] | null): [number, number, number, number] | null => {
+  if (!m) return null;
+  const D = m[0] * m[3] - m[1] * m[2];
+  return Math.abs(D) < 1e-9 ? null : [m[3] / D, -m[1] / D, -m[2] / D, m[0] / D];
+};
 import { ikChain, solveIK } from '../../core/bones';
 import { motionHit, type MotionHit } from './motionPath';
 import { geom, imageHit, pictureRect, pointInPath, pointInStroke, type Bounds } from '../../core/geometry';
 import { apply, applyV, det, ID, inv, mul, scaleOf, translate, type Mat } from '../../core/mat';
 import { symbolById, symTime } from '../../core/symbolLib';
 import { mkLayer } from '../../core/model';
-import { numAt, stateAt, valueAt } from '../../core/props';
+import { numAt, stateAt } from '../../core/props';
 import { ancestors, kidsOf, placeAll } from '../../core/scene';
 import type { Layer, LayerState, Pt, Pt2 } from '../../core/types';
 import { clamp, num } from '../../core/util';
@@ -41,7 +49,7 @@ type Drag =
   | { k: 'move'; w0: Pt; moved: boolean; starts: { L: Layer; x: number; y: number; Pinv: Mat }[]; holds?: Hold[] }
   | { k: 'scale'; L: Layer; S0: LayerState; i: number; b: Bounds; Pinv: Mat; moved: boolean; holds?: Hold[] }
   | { k: 'rot'; L: Layer; S0: LayerState; c: Pt; sign: number; prev: number; acc: number; moved: boolean; holds?: Hold[] }
-  | { k: 'mesh'; L: Layer; Mi: Mat; d0: Float64Array; wts: Float64Array; g0: Pt2 }
+  | { k: 'mesh'; L: Layer; Mi: Mat; d0: Float64Array; wts: Float64Array; g0: Pt2; A: [number, number, number, number] | null }
   | { k: 'ik'; eff: Layer; local: Pt2; chain: Layer[]; holds: Hold[]; moved: boolean }
   | { k: 'pivot'; L: Layer; M: Mat; Mi: Mat; b: Bounds }
   | { k: 'vertex'; L: Layer; i: number; Mi: Mat }
@@ -97,7 +105,7 @@ function hitDrawn(L: Layer, M: Mat, t: number, wx: number, wy: number, depth: nu
   if (!Mi) return false;
   const [lx, ly] = apply(Mi, wx, wy), g = geom(L);
   if (L.type === 'path' && !L.props.closed) return pointInStroke(g.path, lx, ly, Math.max(L.props.strokeWidth, 10 / ed.ui.zoom / Math.max(scaleOf(M), 0.01)));
-  if (L.type === 'image') return imageHit(L, lx, ly, String(valueAt(L, 'warp', t)));
+  if (L.type === 'image') return imageHit(L, lx, ly, effWarp(ed.doc, L, t));
   return pointInPath(g.path, lx, ly);
 }
 
@@ -377,7 +385,7 @@ export function Stage() {
           ed.pauseIfPlaying();
           ed.begin();
           ed.dragging = true;
-          drag = { k: 'mesh', L: ML, Mi, d0: ed.warpNow(ML), wts: ed.meshWeights(ML, mi, e.altKey ? !ed.ui.meshSoft : ed.ui.meshSoft), g0: apply(Mi, w.x, w.y) };
+          drag = { k: 'mesh', L: ML, Mi, d0: ed.warpNow(ML), wts: ed.meshWeights(ML, mi, e.altKey ? !ed.ui.meshSoft : ed.ui.meshSoft), g0: apply(Mi, w.x, w.y), A: inv2(skinLinear(ed.doc, ML, ed.curT(), mi)) };
           return;
         }
         if (hitLeaf(w.x, w.y) === ML) return;
@@ -510,7 +518,11 @@ export function Stage() {
       const d = drag;
       switch (d.k) {
         case 'mesh': {
-          const q = apply(d.Mi, w.x, w.y), B = meshRect(d.L.props), dx = (q[0] - d.g0[0]) / B.w, dy = (q[1] - d.g0[1]) / B.h;
+          const q = apply(d.Mi, w.x, w.y), B = meshRect(d.L.props), A = d.A;
+          // on a picture bent by bones, the pointer's move is taken back through the bones' turn
+          let ux = q[0] - d.g0[0], uy = q[1] - d.g0[1];
+          if (A) [ux, uy] = [A[0] * ux + A[2] * uy, A[1] * ux + A[3] * uy];
+          const dx = ux / B.w, dy = uy / B.h;
           const out = Float64Array.from(d.d0);
           for (let k = 0; k < d.wts.length; k++) {
             out[2 * k] += d.wts[k] * dx;

@@ -71,6 +71,7 @@ export function cloneLayers(block: Layer[]): Layer[] {
     C.id = m(l.id);
     if (C.parent) C.parent = m(C.parent);
     if (C.props.swap) C.props.swap = m(C.props.swap);
+    for (const b of C.props.skin ?? []) b.id = m(b.id);
     for (const p of Object.keys(C.tracks) as AnimKey[])
       for (const k of C.tracks[p]!) {
         k.id = uid();

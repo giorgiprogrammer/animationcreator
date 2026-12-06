@@ -1,4 +1,4 @@
-import { valueAt } from '../../core/props';
+import { effWarp } from '../../core/skin';
 import type { Layer, Pt } from '../../core/types';
 import { latticePt, meshOf, meshRect, warpPt } from '../../core/warp';
 import { ed } from '../../state/editor';
@@ -6,7 +6,7 @@ import { toScreenM } from './drawStage';
 
 /** Screen positions of a picture's mesh points at the playhead. */
 export function meshScreenPts(L: Layer): Pt[] {
-  const P = L.props, warp = String(valueAt(L, 'warp', ed.curT())), M = ed.worldMat(L), n = (P.meshC + 1) * (P.meshR + 1);
+  const P = L.props, warp = effWarp(ed.doc, L, ed.curT()), M = ed.worldMat(L), n = (P.meshC + 1) * (P.meshR + 1);
   return Array.from({ length: n }, (_, i) => {
     const [x, y] = latticePt(P, warp, i);
     return toScreenM(M, x, y);
@@ -25,7 +25,7 @@ export function meshPtAt(L: Layer, sx: number, sy: number) {
 
 /** The mesh over a picture being bent: curved grid lines (as the picture bends) and the points. */
 export function drawMesh(c: CanvasRenderingContext2D, L: Layer, hot: number) {
-  const P = L.props, warp = String(valueAt(L, 'warp', ed.curT())), m = meshOf(P, warp), M = ed.worldMat(L), R = meshRect(P);
+  const P = L.props, warp = effWarp(ed.doc, L, ed.curT()), m = meshOf(P, warp), M = ed.worldMat(L), R = meshRect(P);
   const at = (x: number, y: number) => {
     const q = m ? warpPt(m, x, y) : [x, y];
     return toScreenM(M, q[0], q[1]);

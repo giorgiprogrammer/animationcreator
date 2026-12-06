@@ -1,6 +1,11 @@
 export type LayerType = 'rect' | 'ellipse' | 'star' | 'text' | 'path' | 'image' | 'group' | 'camera' | 'symbol';
 /** An outline on a picture, in fractions of the source picture (so crop, flip and size keep it in place); `s` = smooth. */
 export interface Cut { p: Pt2[]; s: boolean }
+/**
+ * A bone a picture's mesh is bound to: the part that turns it, the bone's line in the picture's space,
+ * and k, the picture's space in the part's space at binding (the rest pose).
+ */
+export interface SkinBone { id: string; a: Pt2; b: Pt2; k: [number, number, number, number, number, number] }
 /** How a symbol instance runs through the symbol's timeline. */
 export type PlayMode = 'loop' | 'once' | 'pingpong';
 export type Ease = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'bezier' | 'hold';
@@ -93,6 +98,9 @@ export interface LayerProps {
   meshC: number;
   meshR: number;
   warp: string;
+  /** pictures: bones the mesh follows, and how sharply each point picks its nearest bone (2 wide … 8 tight) */
+  skin: SkinBone[];
+  skinBlend: number;
   /** effects (any layer), animatable */
   blur: number;
   brightness: number;

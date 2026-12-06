@@ -3,7 +3,7 @@ import { PLAY_MODES } from './symbolLib';
 import { cleanWarp } from './warp';
 import { PROPS } from './props';
 import { orderLayers } from './scene';
-import type { Cut, Project, SymbolDef, Transition, TransitionType, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
+import type { Cut, SkinBone, Project, SymbolDef, Transition, TransitionType, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
 import { clamp, isHex, num, uid } from './util';
 
 export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path', 'image', 'group', 'camera', 'symbol'];
@@ -62,7 +62,7 @@ export function baseProps(type: LayerType): LayerProps {
     pts: [], closed: false, smooth: false,
     asset: '', flipX: false, flipY: false, swapMode: false, swap: '', cropX: 0, cropY: 0, cropW: 1, cropH: 1,
     blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0, shake: 0, shakeSpeed: 8, orient: false,
-    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90, clips: [], holes: [], meshC: 0, meshR: 0, warp: '',
+    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90, clips: [], holes: [], meshC: 0, meshR: 0, warp: '', skin: [], skinBlend: 4,
   };
   if (type === 'rect') b.radius = 12;
   if (type === 'star') b.fill = '#f2c14e';
@@ -140,6 +140,18 @@ export const blankDoc = (): Doc => ({
 });
 
 /** Picture outlines read from a file: closed shapes of 3+ points, within reason. */
+function skinOf(v: unknown): SkinBone[] {
+  if (!Array.isArray(v)) return [];
+  const out: SkinBone[] = [];
+  const pt = (q: unknown): Pt2 | null => (Array.isArray(q) && isFinite(+q[0]) && isFinite(+q[1]) ? [+q[0], +q[1]] : null);
+  for (const b of v.slice(0, 32) as { id?: unknown; a?: unknown; b?: unknown; k?: unknown }[]) {
+    const a = pt(b?.a), e = pt(b?.b), k = Array.isArray(b?.k) ? (b.k as unknown[]).map(Number) : [];
+    if (typeof b?.id !== 'string' || !a || !e || k.length !== 6 || !k.every(isFinite)) continue;
+    out.push({ id: b.id, a, b: e, k: k as SkinBone['k'] });
+  }
+  return out;
+}
+
 function cutsOf(v: unknown): Cut[] {
   if (!Array.isArray(v)) return [];
   const out: Cut[] = [];
@@ -195,6 +207,7 @@ export function normalize(input: unknown): Doc {
       else if (key === 'fill' || key === 'stroke') out[key] = isHex(v) ? v.toLowerCase() : bv;
       else if (key === 'clips' || key === 'holes') out[key] = cutsOf(v);
       else if (key === 'warp') out.warp = cleanWarp(v);
+      else if (key === 'skin') out.skin = skinOf(v);
       else out[key] = String(v);
     }
     if (!PLAY_MODES.includes(props.play)) props.play = 'loop';
@@ -205,6 +218,7 @@ export function normalize(input: unknown): Doc {
     props.rmax = clamp(props.rmax, -3600, 3600);
     props.meshC = Math.round(clamp(props.meshC, 0, 16));
     props.meshR = Math.round(clamp(props.meshR, 0, 16));
+    props.skinBlend = clamp(props.skinBlend, 1, 12);
     const lid = fresh(raw.id);
     if (raw.id && !idMap.has(String(raw.id))) idMap.set(String(raw.id), lid);
     const L: Layer = {
@@ -243,6 +257,7 @@ export function normalize(input: unknown): Doc {
     const m = (v: string) => idMap.get(v) ?? v;
     if (L.props.swap) L.props.swap = m(L.props.swap);
     for (const k of L.tracks.swap ?? []) k.v = m(String(k.v));
+    for (const b of L.props.skin) b.id = m(b.id);
   }
   o.layers = orderLayers(o.layers);
   const tr = d.transition as Partial<Transition> | undefined;

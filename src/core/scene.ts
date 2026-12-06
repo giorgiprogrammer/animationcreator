@@ -4,6 +4,7 @@ import { stateAt, valueAt } from './props';
 import type { Doc, Layer, LayerState, Pt2 } from './types';
 import { symbolById, symTime } from './symbolLib';
 import { clamp } from './util';
+import { effWarp, skinWarp } from './skin';
 
 /*
  * The scene is a tree stored as a flat list: every layer may name a parent group,
@@ -152,7 +153,7 @@ const EMPTY: Bounds = { x: 0, y: 0, w: 0, h: 0 };
 /** Bounds in the layer's own space; a group spans its visible contents, an instance its symbol's drawing. */
 export function boundsOf(doc: Doc, L: Layer, t: number, ov?: SwapOverride): Bounds {
   if (L.type === 'symbol') return instanceBounds(L, t);
-  if (L.type === 'image') return geom(L, String(valueAt(L, 'warp', t))).b;
+  if (L.type === 'image') return geom(L, effWarp(doc, L, t)).b;
   if (L.type !== 'group') return geom(L).b;
   return contentBounds(doc, L.id, t, ov, shownChild(doc, L, t, ov));
 }
@@ -227,5 +228,8 @@ export function placeAll(doc: Doc, t: number, ov?: SwapOverride): Map<string, Pl
       depth: par ? par.depth + 1 : 0,
     });
   }
+  // pictures bound to bones bend with them
+  for (const p of out.values())
+    if (p.L.type === 'image' && p.L.props.skin.length) p.S = { ...p.S, warp: skinWarp(doc, p.L, p.S.warp, (X) => out.get(X.id)?.M ?? ID) };
   return out;
 }

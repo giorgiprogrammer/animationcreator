@@ -309,6 +309,7 @@ function WarpBox({ L }: { L: Layer }) {
             ))}
           </div>
           <p className="note">Lay a grid over the picture and drag its points to bend it: a cheek puffs, a sleeve curls, a mouth part stretches. Keys animate it (W).</p>
+          <SkinBox L={L} />
         </>
       ) : (
         <>
@@ -334,6 +335,51 @@ function WarpBox({ L }: { L: Layer }) {
               ? 'Drag a point on the stage; Alt while dragging flips Soft. Click outside the picture, Esc or W when done.'
               : 'Bent pictures animate like any property: ◆ keys the bend at the playhead, and it blends smoothly between keys.'}
             {' '}SVG export shows the picture unbent.
+          </p>
+          <SkinBox L={L} />
+        </>
+      )}
+    </div>
+  );
+}
+
+const BLENDS: [string, string][] = [['2', 'Wide'], ['4', 'Normal'], ['8', 'Tight']];
+
+/** The mesh bound to bones: the picture bends where the parts next to it turn (an elbow, a knee). */
+function SkinBox({ L }: { L: Layer }) {
+  const P = L.props, dis = L.locked, parts = [...ed.skinParts(L)];
+  const turning = parts.filter(([, p]) => !p.carries);
+  return (
+    <div className="skinbox">
+      <h5><Bone size={13} /> Bones</h5>
+      {!P.skin.length ? (
+        <>
+          <button type="button" className="btn full" disabled={dis} onClick={() => ed.bindSkin(L)}><Bone size={14} /> Bind to bones</button>
+          <p className="note">
+            Lay the picture over the skeleton in its rest pose (a straight arm), then bind: it bends with the bones that cross it.
+            E.g. bind the upper arm and it bends smoothly at the elbow when the forearm turns.
+          </p>
+        </>
+      ) : (
+        <>
+          <ul className="skinlist">
+            {turning.map(([id, p]) => (
+              <li key={id} className={p.gone ? 'gone' : ''}>
+                <Bone size={12} /> <span>{p.name}</span>
+                <button type="button" className="ib" disabled={dis} title={`Stop following ${p.name}`} aria-label={`Unbind ${p.name}`} onClick={() => ed.unbindSkin(L, id)}>×</button>
+              </li>
+            ))}
+          </ul>
+          <SelectField label="Blend" value={String(P.skinBlend)} disabled={dis}
+            options={BLENDS.some(([v]) => +v === P.skinBlend) ? BLENDS : [...BLENDS, [String(P.skinBlend), String(P.skinBlend)]]}
+            onChange={(v) => ed.setSkinBlend(L, +v)} />
+          <div className="btnrow">
+            <button type="button" className="btn" disabled={dis} onClick={() => ed.bindSkin(L)} title="Bind again: the pose at the playhead becomes the rest pose, where the picture is unbent">Rebind here</button>
+            <button type="button" className="btn" disabled={dis} onClick={() => ed.unbindSkin(L)}><Unlink size={14} /> Unbind</button>
+          </div>
+          <p className="note">
+            The picture bends with {turning.length ? turning.map(([, p]) => p.name).join(', ') : 'no bone any more'}.
+            Blend: how far the bend spreads from each joint (Wide is softer).
           </p>
         </>
       )}

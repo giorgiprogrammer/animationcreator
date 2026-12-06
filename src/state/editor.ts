@@ -13,10 +13,10 @@ import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, scaleOf, type M
 import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, layerMat, lockedIn, orderLayers, parentMat, placeAll, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
 import { setSymbolSource, usedBy } from '../core/symbolLib';
 import { breakInstance } from '../core/symbols';
-import { ikChain, solveIK, tipLocal, tipWorld } from '../core/bones';
-import { fmtWarp, parseWarp } from '../core/warp';
+import { bonesOf, ikChain, solveIK, tipLocal, tipWorld } from '../core/bones';
+import { fmtWarp, meshRect, parseWarp } from '../core/warp';
 import { animProps, EFFECT_KEYS, hasAnim, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
-import type { AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
+import type { SkinBone, AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
@@ -1113,6 +1113,7 @@ class Editor {
     this.act(() => {
       L.props.meshC = L.props.meshR = 0;
       L.props.warp = '';
+      L.props.skin = [];
       delete L.tracks.warp;
     });
     this.exitMeshEdit();
@@ -1155,6 +1156,59 @@ class Editor {
     this.act(() => this.setProp(L, 'warp', ''));
   };
   setMeshSoft = (on: boolean) => { this.ui.meshSoft = on; this.changed(); };
+
+  /* ---------- mesh bound to bones ---------- */
+  /** The parts whose bones bend a picture (not the ones it already sits inside), by id → name. */
+  skinParts = (L: Layer) => {
+    const carry = new Set([L.id, ...ancestors(this.doc, L).map((A) => A.id)]), out = new Map<string, { name: string; carries: boolean; gone: boolean }>();
+    for (const b of L.props.skin) {
+      const O = this.byId(b.id);
+      out.set(b.id, { name: O?.name ?? 'deleted part', carries: carry.has(b.id), gone: !O });
+    }
+    return out;
+  };
+  /**
+   * Bind the picture's mesh to the bones that cross it, in the pose at the playhead (its rest pose):
+   * afterwards it bends with them. Gives it a fine mesh first when it has none (or an unused coarse one).
+   */
+  bindSkin = (L: Layer | null = this.primary()) => {
+    if (!L || L.type !== 'image') return this.toast('Select a picture to bind it to bones');
+    if (this.isLocked(L)) return this.toast('Unlock the layer to bind it');
+    const doc = this.doc, t = this.curT(), Wp = worldMat(doc, L, t), Wi = inv(Wp), P = L.props;
+    if (!Wi) return;
+    const R = meshRect(P), m = 0.08 * Math.max(Math.abs(R.w), Math.abs(R.h));
+    const near = (a: Pt2, b: Pt2) => {
+      for (let k = 0; k <= 24; k++) {
+        const x = a[0] + ((b[0] - a[0]) * k) / 24, y = a[1] + ((b[1] - a[1]) * k) / 24;
+        if (Math.hypot(Math.max(R.x - x, 0, x - R.x - R.w), Math.max(R.y - y, 0, y - R.y - R.h)) <= m) return true;
+      }
+      return false;
+    };
+    const bones = bonesOf(doc, t)
+      .map((B) => ({ O: B.owner, a: apply(Wi, ...B.a), b: apply(Wi, ...B.b) }))
+      .filter((x) => x.O.id !== L.id && near(x.a, x.b));
+    const carry = new Set(ancestors(doc, L).map((A) => A.id));
+    const moving = [...new Set(bones.filter((x) => !carry.has(x.O.id)).map((x) => x.O.name))];
+    if (!moving.length)
+      return this.toast('No bones cross this picture: lay it over the skeleton (parts in groups, pivots at the joints) and bind again');
+    this.act(() => {
+      if (!P.meshC || (P.meshC < 6 && !P.warp && !L.tracks.warp?.length)) {
+        P.meshC = P.meshR = 8;
+        P.warp = '';
+        delete L.tracks.warp;
+      }
+      P.skin = bones.map((x): SkinBone => ({ id: x.O.id, a: x.a, b: x.b, k: [...mul(inv(worldMat(doc, x.O, t)) ?? ID, Wp)] as SkinBone['k'] }));
+    });
+    this.toast(`Bound to ${moving.join(', ')} · turn ${moving.length > 1 ? 'them' : 'it'} and the picture bends · this pose is its rest pose`);
+  };
+  unbindSkin = (L: Layer, id?: string) => {
+    if (this.isLocked(L)) return;
+    this.act(() => { L.props.skin = id ? L.props.skin.filter((b) => b.id !== id) : []; });
+  };
+  setSkinBlend = (L: Layer, v: number) => {
+    if (this.isLocked(L)) return;
+    this.act(() => { L.props.skinBlend = v; });
+  };
 
   /* ---------- cut out (pictures) ---------- */
   /** A closed outline drawn with the pen: the selected (or else the last) closed path. */
