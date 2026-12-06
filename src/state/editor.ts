@@ -2,6 +2,7 @@ import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, normal
 import { transOf } from '../core/program';
 import { brushLook, smoothSamples, strokeShape, type BrushKind, type Sample } from '../core/brush';
 import { recognize, type ShapeName } from '../core/shapeAssist';
+import { buildPart, PART_STYLE, type PartDef, type PartStyle } from '../core/parts';
 import { onAssetChange, getAsset } from '../core/assets';
 import { fillRegion } from '../core/fill';
 import { drawPlaced } from '../core/render';
@@ -81,6 +82,8 @@ export interface UIState {
   wand: WandOpts;
   /** paint bucket: gaps in the lines up to this many screen pixels are closed (0: none) */
   bucketGap: number;
+  /** the colours ready-made parts are made in */
+  partStyle: PartStyle;
   /** where the symmetry mirror is (world; null: the middle of the stage) */
   symAxis: Pt | null;
   /** the stroke being drawn was held still at its end: it will become a neat shape */
@@ -207,7 +210,7 @@ class Editor {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
       pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, help: null, tour: null, helpLang: helpLang(), weightPic: null, weightCol: 0, wpaint: { mode: 'add', size: 60, strength: 0.5 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
-      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, eraseMode: 'cut', steady: 0.45, hold: 2, kind: 'ink', shapes: false, sym: 'off' }, symAxis: null, strokeSnap: false, bucketGap: 3, dropBack: null, recent: [], palOpen: false, lasso: null, lassoPoly: false, stroke: null, drawTarget: null,
+      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, eraseMode: 'cut', steady: 0.45, hold: 2, kind: 'ink', shapes: false, sym: 'off' }, symAxis: null, strokeSnap: false, bucketGap: 3, partStyle: { ...PART_STYLE }, dropBack: null, recent: [], palOpen: false, lasso: null, lassoPoly: false, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
       bones: { chain: 2, mode: 'pose' }, boneDraw: null, ikHover: null,
     };
@@ -2439,6 +2442,38 @@ class Editor {
     this.pruneSel();
     this.changed();
     return true;
+  };
+  /* ---------- ready-made parts ---------- */
+  setPartStyle = (p: Partial<PartStyle>) => {
+    const S = this.ui.partStyle;
+    for (const k of ['skin', 'hair', 'main', 'line'] as const) if (p[k] !== undefined && isHex(p[k])) S[k] = p[k]!.toLowerCase();
+    if (p.outline !== undefined) S.outline = !!p.outline;
+    this.changed();
+  };
+  /**
+   * Put a ready-made part where `at` says (world; else the middle of the view). A face part (eyes, a
+   * mouth, hair…) goes into the selected group, so it moves with the head it was put on.
+   */
+  addPart = (def: PartDef, at?: Pt) => {
+    const layers = buildPart(def, this.ui.partStyle), root = layers[0];
+    const w = at ?? this.toWorld(this.view.w / 2, this.view.h / 2);
+    const P = this.primary(), face = ['eyes', 'mouth', 'nose', 'brows', 'hair', 'hands', 'head'].includes(def.cat);
+    const G = face && P?.type === 'group' && !P.props.swapMode && !this.isLocked(P) && this.shown(P) ? P : null;
+    this.act(() => {
+      const q = apply((G && inv(this.worldMat(G))) || ID, w.x, w.y);
+      root.props.x = num(q[0], 1);
+      root.props.y = num(q[1], 1);
+      if (G) {
+        root.parent = G.id;
+        this.doc.layers.splice(this.doc.layers.indexOf(G) + 1, 0, ...layers);
+      } else this.doc.layers.unshift(...layers);
+      // tidy in the Layers panel: the part folded
+      this.ui.folded.add(root.id);
+    });
+    this.setSel([root.id]);
+    const tip = def.cat === 'char' ? ' · its arms, legs and head turn at their joints (Bones tool, or Rotation)'
+      : layers.some((l) => l.props.swapMode) ? ` · a swap group: key its part to ${def.cat === 'mouth' ? 'talk (or use Lip sync)' : 'blink'}` : '';
+    this.toast(`${def.name} added${G ? ` into ${G.name}` : ''}${tip}`);
   };
   /* ---------- merge ---------- */
   /** The strokes and fills Merge would join: the selected ones and those inside selected groups (top first). */

@@ -1,6 +1,6 @@
 import {
   Bone, Brush, Camera, Clapperboard, Download, Film, Hand, ImagePlus, Keyboard, Layers, LifeBuoy, Mic, MousePointer2, PenTool,
-  Rocket, Sparkles, Square, Circle, Star, Type, Video, WandSparkles, PaintBucket, Pipette, Lasso, type LucideIcon,
+  Rocket, Sparkles, Square, Circle, Star, Type, Video, WandSparkles, PaintBucket, Pipette, Lasso, Smile, type LucideIcon,
 } from 'lucide-react';
 
 /*
@@ -86,8 +86,8 @@ export const TOUR: TourStep[] = [
     id: 'layers', sel: ['#layers'], short: t('Layers: ფენები', 'Layers'),
     title: t('Layers: ფენები', 'Layers'),
     text: t(
-      'სცენაზე ყველაფერი, რაც არის, აქ ფენების სიაშია. ზემოთ მდგომი სხვებზე წინ ჩანს. დააწკაპუნე მოსანიშნად, გადაათრიე რიგის შესაცვლელად ან ჯგუფში ჩასასმელად. თვალი მალავს, საკეტი ბლოკავს. ქვედა ზოლი: წინ / უკან, ჯგუფი, swap ჯგუფი, სიმბოლო, დუბლირება, წაშლა. **Library** ჩანართში სიმბოლოებია.',
-      'Everything on the stage is listed here as layers. Higher ones show in front. Click to select, drag to reorder or to put into a group. The eye hides, the lock locks. The bottom bar: forward / backward, group, swap group, symbol, duplicate, delete. The **Library** tab holds the symbols.',
+      'სცენაზე ყველაფერი, რაც არის, აქ ფენების სიაშია. ზემოთ მდგომი სხვებზე წინ ჩანს. დააწკაპუნე მოსანიშნად, გადაათრიე რიგის შესაცვლელად ან ჯგუფში ჩასასმელად. თვალი მალავს, საკეტი ბლოკავს. ქვედა ზოლი: წინ / უკან, ჯგუფი, swap ჯგუფი, სიმბოლო, დუბლირება, წაშლა. **Library** ჩანართში სიმბოლოებია, **Parts**-ში მზა ნაწილები: თვალები, პირები, ხელები, პერსონაჟები.',
+      'Everything on the stage is listed here as layers. Higher ones show in front. Click to select, drag to reorder or to put into a group. The eye hides, the lock locks. The bottom bar: forward / backward, group, swap group, symbol, duplicate, delete. The **Library** tab holds the symbols, **Parts** ready-made eyes, mouths, hands and characters.',
     ),
   },
   {
@@ -230,6 +230,27 @@ export const TOPICS: Topic[] = [
       { k: 'h', t: t('Swap ჯგუფი: ერთი ნაწილი ერთ დროს', 'Swap group: one part at a time') },
       { k: 'p', t: t('პირის ფორმები, თვალები (ღია / დახუჭული), ხელის პოზები. მონიშნე ვარიანტები და დააჭირე **Swap group** ღილაკს Layers-ის ქვედა ზოლში. რომელი ჩანს, Inspector-ში ირჩევ, ან **[** და **]** კლავიშებით.', 'Mouth shapes, eyes (open / shut), hand poses. Select the variants and press **Swap group** in the Layers bottom bar. Pick which one shows in the Inspector, or with the **[** and **]** keys.') },
       { k: 'tip', t: t('მზა მაგალითი: File › **Load character demo**. გახსენი ჯგუფები Layers-ში და ნახე, როგორ არის აწყობილი.', 'A ready example: File › **Load character demo**. Open its groups in Layers and see how it is built.') },
+    ],
+  },
+  {
+    id: 'parts', icon: Smile, title: t('მზა ნაწილები', 'Ready-made parts'),
+    blocks: [
+      { k: 'p', t: t(
+        'ხატვა არ გეხერხება? Layers პანელის **Parts** ჩანართში მზა ნაწილებია: პერსონაჟები, თვალები, პირები, ცხვირები, წარბები, თავები, თმა, ხელები, საუბრის ბუშტები, ეფექტები და დეკორაციები. ყველაფერი ჩვეულებრივი ფორმებითაა აწყობილი, ასე რომ ფერს, ზომას და ფორმას თავისუფლად შეცვლი.',
+        'Not good at drawing? The **Parts** tab of the Layers panel holds ready-made parts: characters, eyes, mouths, noses, brows, heads, hair, hands, speech bubbles, effects and scenery. All are made of ordinary shapes, so colour, size and shape are yours to change.',
+      ) },
+      { k: 'steps', items: [
+        t('გახსენი **Parts** ჩანართი (Layers-ის გვერდით).', 'Open the **Parts** tab (next to Layers).'),
+        t('ზემოთ აირჩიე ფერები: **Skin** (კანი), **Hair** (თმა), **Colour** (ტანსაცმელი, თვალის გუგა), **Line** (კონტური). **Outline** კონტურს რთავს და თიშავს.', 'Pick colours at the top: **Skin**, **Hair**, **Colour** (clothes, the iris), **Line** (outlines). **Outline** turns the outline on and off.'),
+        t('აირჩიე ჯგუფი (Eyes, Mouths…) და დააწკაპუნე ნაწილზე: სცენის შუაში ჩაჯდება. ან გადაათრიე სცენაზე სასურველ ადგილას.', 'Pick a kind (Eyes, Mouths…) and click a part: it lands in the middle of the view. Or drag it onto the stage where you want it.'),
+      ] },
+      { k: 'tip', t: t('სახის ნაწილები (თვალები, პირი, ცხვირი, თმა…) მონიშნულ ჯგუფში ჯდება: ჯერ მონიშნე თავი (ჯგუფი) და თვალები მასთან ერთად იმოძრავებს.', 'Face parts (eyes, mouth, nose, hair…) go into the selected group: select a head (a group) first and the eyes move with it.') },
+      { k: 'list', items: [
+        t('**პერსონაჟები** (Kid, Blob, Cat) მზად არიან ანიმაციისთვის: ხელები, ფეხები და თავი სახსრებზე ბრუნავს (Bones ან Rotation).', '**Characters** (Kid, Blob, Cat) are ready to animate: arms, legs and head turn at their joints (Bones, or Rotation).'),
+        t('**Round, Big shiny, Dot eyes** swap ჯგუფია: Open / Half / Closed. ჩასვი keyframe Closed-ზე და დაახამხამებს.', '**Round, Big shiny and Dot eyes** are swap groups: Open / Half / Closed. Key Closed for a blink.'),
+        t('**მოლაპარაკე პირს** (Talking) Closed / Oh / Open ფორმები აქვს: **Lip sync** ღილაკი მათ თავად იპოვის.', 'The **Talking mouth** has Closed / Oh / Open shapes: the **Lip sync** button finds them itself.'),
+        t('**Long (back)** თმა თავის უკან უნდა იყოს: Layers-ში სახის ქვემოთ გადაათრიე.', '**Long (back)** hair belongs behind the head: drag it below the face in Layers.'),
+      ] },
     ],
   },
   {

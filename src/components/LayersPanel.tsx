@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ChevronUp, Copy, Diamond, Eye, EyeOff, Group, Layers, Library as LibraryIcon, Lock, LockOpen, Package, Replace, Trash2, Ungroup } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Copy, Diamond, Eye, EyeOff, Group, Layers, Library as LibraryIcon, Lock, Smile, LockOpen, Package, Replace, Trash2, Ungroup } from 'lucide-react';
 import { useState } from 'react';
 import { hasAnim } from '../core/props';
 import { ancestors, shownChild } from '../core/scene';
@@ -7,6 +7,7 @@ import { ed } from '../state/editor';
 import { useFrameTime, useVersion } from '../state/hooks';
 import { TypeIcon } from './icons';
 import { Library } from './Library';
+import { PartsPanel } from './PartsPanel';
 
 function RenameInput({ L, done }: { L: Layer; done: () => void }) {
   const [v, setV] = useState(L.name);
@@ -29,7 +30,7 @@ export function LayersPanel() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ id: string; where: 'before' | 'after' | 'inside' } | null>(null);
-  const [tab, setTab] = useState<'layers' | 'library'>('layers');
+  const [tab, setTab] = useState<'layers' | 'library' | 'parts'>('layers');
   const has = ui.sel.length > 0, hasGroup = ed.selLayers().some((l) => l.type === 'group');
 
   return (
@@ -42,8 +43,12 @@ export function LayersPanel() {
           title="Symbols: drawings and animations used many times">
           <LibraryIcon size={15} /> Library <span className="badge">{ed.project.symbols.length}</span>
         </button>
+        <button role="tab" id="parts-tab" aria-selected={tab === 'parts'} className={tab === 'parts' ? 'on' : ''} onClick={() => setTab('parts')}
+          title="Ready-made parts: eyes, mouths, hands, whole characters, speech bubbles…">
+          <Smile size={15} /> Parts
+        </button>
       </div>
-      {tab === 'library' ? <Library /> : <>
+      {tab === 'parts' ? <PartsPanel /> : tab === 'library' ? <Library /> : <>
       <div className="scroll-y">
         {!doc.layers.length && <div className="empty">No layers yet. Pick a shape tool in the toolbar and drag on the stage.</div>}
         {doc.layers.filter((L) => !ed.isFolded(L)).map((L) => {

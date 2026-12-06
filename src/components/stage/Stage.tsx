@@ -4,6 +4,8 @@ import { BrushBar } from './BrushBar';
 import { BoneBar } from './BoneBar';
 import { WandBar } from './WandBar';
 import { BucketBar } from './BucketBar';
+import { PART_MIME } from '../PartsPanel';
+import { PARTS } from '../../core/parts';
 import { LassoBar } from './LassoBar';
 import { DropperBar, PalettePanel } from './Palette';
 import { WeightBar } from './WeightBar';
@@ -234,7 +236,13 @@ export function Stage() {
   useEffect(() => {
     const cv = cvRef.current!;
     const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+    const isPart = (e: DragEvent) => !!e.dataTransfer?.types.includes(PART_MIME);
     const over = (e: DragEvent) => {
+      if (isPart(e)) {
+        e.preventDefault();
+        e.dataTransfer!.dropEffect = 'copy';
+        return;
+      }
       if (!hasFiles(e)) return;
       e.preventDefault();
       e.dataTransfer!.dropEffect = 'copy';
@@ -242,6 +250,14 @@ export function Stage() {
     };
     const leave = (e: DragEvent) => { if (!e.relatedTarget) setDropping(false); };
     const drop = (e: DragEvent) => {
+      if (isPart(e)) {
+        // a ready-made part, dropped where it should go
+        e.preventDefault();
+        const def = PARTS.find((p) => p.id === e.dataTransfer!.getData(PART_MIME)), r = cv.getBoundingClientRect();
+        const x = e.clientX - r.left, y = e.clientY - r.top, inside = x >= 0 && y >= 0 && x <= r.width && y <= r.height;
+        if (def) ed.addPart(def, inside ? ed.toWorld(x, y) : undefined);
+        return;
+      }
       if (!hasFiles(e)) return;
       e.preventDefault();
       setDropping(false);

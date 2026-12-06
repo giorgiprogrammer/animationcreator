@@ -501,3 +501,18 @@ body:has(.mbox.help) #toast,body:has(.tour) #toast{display:none}
 #brushbar .tbtn.on2{background:var(--accs);color:var(--acc);border-color:var(--acc)}
 *:has(> #brushbar.two) > #hint.below{top:90px}
 *:has(> #brushbar.two) > #palpop{top:90px}
+
+/* the Parts tab */
+.parts{padding:8px 10px 12px;display:flex;flex-direction:column;gap:8px}
+.parts .pt-style{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.parts .pt-style label{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10.5px;color:var(--mute);cursor:pointer}
+.parts .pt-style input[type=color]{width:30px;height:22px;padding:0;border:1px solid var(--line2);border-radius:5px;background:none;cursor:pointer}
+.parts .pt-out{flex-direction:row!important;gap:5px!important;font-size:11.5px!important}
+.parts .pt-cats{display:flex;flex-wrap:wrap;gap:4px}
+.parts .pt-cats button{padding:3px 8px;border-radius:999px;border:1px solid var(--line2);background:var(--bg2);color:var(--mute);font-size:11.5px;cursor:pointer}
+.parts .pt-cats button.on{background:var(--accs);color:var(--acc);border-color:var(--acc)}
+.parts .pt-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.parts .pt-item{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px 2px 5px;border:1px solid var(--line);border-radius:8px;background:var(--bg2);color:var(--ink);cursor:grab;font-size:10.5px;line-height:1.15;text-align:center}
+.parts .pt-item:hover{border-color:var(--acc);background:var(--bg3)}
+.parts .pt-item img{width:54px;height:54px;pointer-events:none}
+.parts .pt-note{margin:2px 0 0;font-size:11.5px;color:var(--mute);line-height:1.45}
