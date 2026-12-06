@@ -2,7 +2,7 @@ import { isEase } from './easing';
 import { PLAY_MODES } from './symbolLib';
 import { PROPS } from './props';
 import { orderLayers } from './scene';
-import type { Project, SymbolDef, Transition, TransitionType, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
+import type { Cut, Project, SymbolDef, Transition, TransitionType, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
 import { clamp, isHex, num, uid } from './util';
 
 export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path', 'image', 'group', 'camera', 'symbol'];
@@ -61,7 +61,7 @@ export function baseProps(type: LayerType): LayerProps {
     pts: [], closed: false, smooth: false,
     asset: '', flipX: false, flipY: false, swapMode: false, swap: '', cropX: 0, cropY: 0, cropW: 1, cropH: 1,
     blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0, shake: 0, shakeSpeed: 8, orient: false,
-    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90,
+    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90, clips: [], holes: [],
   };
   if (type === 'rect') b.radius = 12;
   if (type === 'star') b.fill = '#f2c14e';
@@ -138,6 +138,19 @@ export const blankDoc = (): Doc => ({
   version: 1, name: 'Untitled scene', width: 960, height: 540, background: '#11141a', duration: 4, fps: 30, loop: true, layers: [], audio: [],
 });
 
+/** Picture outlines read from a file: closed shapes of 3+ points, within reason. */
+function cutsOf(v: unknown): Cut[] {
+  if (!Array.isArray(v)) return [];
+  const out: Cut[] = [];
+  for (const c of v.slice(0, 64) as { p?: unknown; s?: unknown }[]) {
+    if (!c || !Array.isArray(c.p)) continue;
+    const p = (c.p as unknown[]).slice(0, 4000).filter((q): q is number[] => Array.isArray(q) && q.length >= 2 && isFinite(+q[0]) && isFinite(+q[1]))
+      .map((q): Pt2 => [clamp(+q[0], -4, 5), clamp(+q[1], -4, 5)]);
+    if (p.length >= 3) out.push({ p, s: !!c.s });
+  }
+  return out;
+}
+
 /** Validate and repair anything that claims to be a scene (imported JSON, localStorage). */
 export function normalize(input: unknown): Doc {
   const d = input as Record<string, unknown> | null;
@@ -179,6 +192,7 @@ export function normalize(input: unknown): Doc {
       else if (key === 'pts')
         out.pts = Array.isArray(v) ? v.filter((p) => Array.isArray(p) && p.length >= 2).map((p) => [+p[0] || 0, +p[1] || 0]) : [];
       else if (key === 'fill' || key === 'stroke') out[key] = isHex(v) ? v.toLowerCase() : bv;
+      else if (key === 'clips' || key === 'holes') out[key] = cutsOf(v);
       else out[key] = String(v);
     }
     if (!PLAY_MODES.includes(props.play)) props.play = 'loop';

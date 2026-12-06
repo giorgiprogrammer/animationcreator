@@ -1,5 +1,5 @@
 import { imageFor } from './assets';
-import { cropOf, fontOf, geom } from './geometry';
+import { cropOf, fontOf, geom, cutPath } from './geometry';
 import { filterCss } from './props';
 import { cameraView, placeAll, type Placed, type SwapOverride } from './scene';
 import type { Doc, Layer, LayerState } from './types';
@@ -94,7 +94,15 @@ function drawShape(c: CanvasRenderingContext2D, L: Layer, S: LayerState) {
 function drawImageLayer(c: CanvasRenderingContext2D, L: Layer) {
   const P = L.props, { path } = geom(L), img = imageFor(P.asset);
   c.save();
-  if (P.radius > 0) c.clip(path);
+  if (P.radius > 0) c.clip(geom({ ...L, type: 'rect' }).path);
+  // cut out: only inside every outline, and not in the holes
+  for (const cut of P.clips) c.clip(cutPath(P, cut));
+  for (const cut of P.holes) {
+    const h = new Path2D();
+    h.rect(-P.w / 2 - 2, -P.h / 2 - 2, P.w + 4, P.h + 4);
+    h.addPath(cutPath(P, cut));
+    c.clip(h, 'evenodd');
+  }
   if (img) {
     const cr = cropOf(P), iw = img.naturalWidth || 512, ih = img.naturalHeight || 512;
     c.scale(P.flipX ? -1 : 1, P.flipY ? -1 : 1);

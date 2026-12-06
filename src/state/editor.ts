@@ -8,7 +8,7 @@ import { bendThrough, bez, curveSeg, paramAt, posEnds, smoothHandles, splitCurve
 import { easeFn } from '../core/easing';
 import { audioSig, audioTime, bufferFor, playAudio, scrubAudio, setMuted, sourceDur, stopAudio, unlockAudio } from '../core/audio';
 import { frameLoudness, shapeFrames } from '../core/lipsync';
-import { cropOf, geom, pictureRect, pointInPath, pointInStroke, type Bounds } from '../core/geometry';
+import { cropOf, geom, imageHit, localToSrc, pictureRect, pointInPath, pointInStroke, type Bounds } from '../core/geometry';
 import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, scaleOf, type Mat } from '../core/mat';
 import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, layerMat, lockedIn, orderLayers, parentMat, placeAll, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
 import { setSymbolSource, usedBy } from '../core/symbolLib';
@@ -1086,6 +1086,68 @@ class Editor {
     });
   };
 
+  /* ---------- cut out (pictures) ---------- */
+  /** A closed outline drawn with the pen: the selected (or else the last) closed path. */
+  cutPathLayer = (): Layer | null => {
+    const ok = (l: Layer | null | undefined) => !!l && l.type === 'path' && l.props.closed && l.props.pts.length >= 3;
+    const P = this.primary();
+    return ok(P) ? P : this.selLayers().find(ok) ?? null;
+  };
+  /** The picture a path outlines: a selected picture, else the top one under the middle of the outline. */
+  cutTarget = (path: Layer): Layer | null => {
+    const t = this.curT(), M = worldMat(this.doc, path, t), pts = path.props.pts.map(([x, y]) => apply(M, x, y));
+    const c = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+    const pics = this.doc.layers.filter((l) => l.type === 'image' && l.id !== path.id && this.shown(l) && !this.isLocked(l));
+    const sel = pics.find((l) => this.ui.sel.includes(l.id));
+    if (sel) return sel;
+    const inside = (l: Layer, x: number, y: number) => {
+      const Mi = inv(worldMat(this.doc, l, t)), q = Mi && apply(Mi, x, y);
+      return !!q && imageHit(l, q[0], q[1]);
+    };
+    // the top picture under the middle, else the one most of the outline lies on
+    return pics.find((l) => inside(l, c[0], c[1]))
+      ?? pics.map((l) => ({ l, n: pts.filter((p) => inside(l, p[0], p[1])).length })).filter((o) => o.n).sort((a, b) => b.n - a.n)[0]?.l ?? null;
+  };
+  /**
+   * Cut the picture along a closed pen outline: the part inside becomes a layer of its own (same picture, same
+   * place, same animation, its pivot in its middle); `keep` leaves the picture whole, else the part leaves a hole.
+   */
+  cutOut = (keep = false) => {
+    const path = this.cutPathLayer();
+    if (!path) return this.toast('Draw a closed outline with the pen (P) around the part, then cut');
+    const img = this.cutTarget(path);
+    if (!img) return this.toast('The outline is not over a picture');
+    const t = this.curT(), Mp = worldMat(this.doc, path, t), Mi = inv(worldMat(this.doc, img, t));
+    if (!Mi) return;
+    const P = img.props;
+    const cut = { p: path.props.pts.map(([x, y]): Pt2 => {
+      const w = apply(Mp, x, y), l = apply(Mi, w[0], w[1]), s = localToSrc(P, l[0], l[1]);
+      return [num(s[0], 5), num(s[1], 5)];
+    }), s: path.props.smooth };
+    const [part] = cloneLayers([img]);
+    part.name = (/^Path \d+$/.test(path.name) ? `${img.name.replace(/ part( \d+)?$/, '')} part` : path.name).slice(0, 60);
+    part.name = this.uniqueName(part.name);
+    part.props.clips = [...P.clips.map((c) => ({ p: c.p.map((q): Pt2 => [q[0], q[1]]), s: c.s })), cut];
+    part.locked = false;
+    this.act(() => {
+      this.doc.layers = this.doc.layers.filter((l) => l.id !== path.id);
+      this.doc.layers.splice(this.doc.layers.indexOf(img), 0, part);
+      if (!keep) P.holes = [...P.holes, cut];
+      const b = boundsOf(this.doc, part, t);
+      if (b.w && b.h) this.setPivot(part, num(b.x + b.w / 2, 2), num(b.y + b.h / 2, 2));
+    });
+    this.ui.expanded.add(part.id);
+    this.setSel([part.id]);
+    this.toast(keep
+      ? `Copied out "${part.name}" · the picture stays whole underneath`
+      : `Cut out "${part.name}" · drag its pivot (⊕) to the joint, e.g. a shoulder, then rotate · paint the hole with the brush if it shows`);
+  };
+  /** Undo a cut on a picture: show it whole again (`clips`) or close its holes. */
+  clearCut = (L: Layer, what: 'clips' | 'holes') => {
+    if (L.type !== 'image' || this.isLocked(L) || !L.props[what].length) return;
+    this.act(() => { L.props[what] = []; });
+  };
+
   /* ---------- bones ---------- */
   setBoneChain = (n: number) => { this.ui.bones.chain = n; this.changed(); };
   /** Write the rotations an IK solve found (keys where rotation is animated or auto-key is on). */
@@ -1975,7 +2037,13 @@ class Editor {
       fill: col, stroke: close ? '#ffffff' : col, strokeWidth: close ? 0 : 4,
     }, this.newName('path'));
     this.act(() => this.addLayer(L));
-    this.toast('Path created · double-click it or press Enter to edit its points');
+    const pic = close && P.pts.length >= 3 ? this.cutTarget(L) : null;
+    if (pic) {
+      // an outline over a picture is most likely a cut: see the picture through it
+      L.props.opacity = 0.45;
+      this.changed();
+      this.toast(`Outline over ${pic.name} · Cut out (inspector, or X) makes that part a layer of its own`);
+    } else this.toast('Path created · double-click it or press Enter to edit its points');
   };
   /** Drop the last pen point while drawing (Backspace). */
   undoPenPoint = () => {

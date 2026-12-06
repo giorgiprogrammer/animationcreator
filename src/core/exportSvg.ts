@@ -1,9 +1,9 @@
 import { getAsset } from './assets';
 import { bakeDoc } from './symbols';
-import { cropOf, pathD, starPts } from './geometry';
+import { cropOf, pathD, srcToLocal, starPts } from './geometry';
 import { filterCss, hasAnim, stateAt } from './props';
 import { activeCamera, cameraView, shownChild, treeOf } from './scene';
-import type { Doc, Layer, LayerState } from './types';
+import type { Doc, Layer, LayerState, Cut } from './types';
 import { clamp, esc, hex2rgb, num } from './util';
 
 /** Drop samples that linear interpolation between their neighbours reproduces within `eps`. */
@@ -55,7 +55,18 @@ export function shapeSVG(L: Layer, id = 'ms') {
         ? `<g${flip}><svg ${box} viewBox="${vb}" preserveAspectRatio="none"><image href="${esc(a.src)}" width="${a.w}" height="${a.h}"/></svg></g>`
         : `<rect ${box} fill="#80889640"/>`;
       const border = P.strokeWidth > 0 ? `<rect ${box} rx="${r}" fill="none"${st}/>` : '';
-      return clip + (r > 0 ? `<g clip-path="url(#${id}-clip)">${pic}</g>` : pic) + border;
+      // cut-out parts: clipped to each outline, holes masked away
+      const d = (c: Cut) => pathD(c.p.map(([u, v]) => srcToLocal(P, u, v)), true, c.s);
+      let body = r > 0 ? `<g clip-path="url(#${id}-clip)">${pic}</g>` : pic, defs = clip;
+      P.clips.forEach((c, i) => {
+        defs += `<clipPath id="${id}-cut${i}"><path d="${d(c)}"/></clipPath>`;
+        body = `<g clip-path="url(#${id}-cut${i})">${body}</g>`;
+      });
+      if (P.holes.length) {
+        defs += `<mask id="${id}-holes" maskUnits="userSpaceOnUse" ${box}><rect ${box} fill="#fff"/>${P.holes.map((c) => `<path d="${d(c)}" fill="#000"/>`).join('')}</mask>`;
+        body = `<g mask="url(#${id}-holes)">${body}</g>`;
+      }
+      return defs + body + (P.clips.length ? '' : border);
     }
   }
 }

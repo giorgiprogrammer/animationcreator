@@ -63,6 +63,7 @@ function FileMenu() {
           {item(ClipboardPaste, 'Paste', () => pasteFromClipboard(), 'Ctrl V')}
           {item(ClipboardPaste, 'Paste in place', () => pasteFromClipboard(true), 'Ctrl Shift V')}
           {item(Package, 'Make symbol', ed.makeSymbol, 'F8')}
+          {item(Scissors, 'Cut out of picture (pen outline)', () => ed.cutOut(false), 'X')}
           <hr />
           {item(Download, 'Export…', () => ed.openExport('json'), 'Ctrl E')}
           {item(Film, 'Export video (MP4, GIF)…', () => ed.openExport('video'))}

@@ -5,7 +5,7 @@ import { BoneBar } from './BoneBar';
 import { boneAt } from './bonesView';
 import { ikChain, solveIK } from '../../core/bones';
 import { motionHit, type MotionHit } from './motionPath';
-import { geom, pictureRect, pointInPath, pointInStroke, type Bounds } from '../../core/geometry';
+import { geom, imageHit, pictureRect, pointInPath, pointInStroke, type Bounds } from '../../core/geometry';
 import { apply, applyV, det, ID, inv, mul, scaleOf, translate, type Mat } from '../../core/mat';
 import { symbolById, symTime } from '../../core/symbolLib';
 import { mkLayer } from '../../core/model';
@@ -94,6 +94,7 @@ function hitDrawn(L: Layer, M: Mat, t: number, wx: number, wy: number, depth: nu
   if (!Mi) return false;
   const [lx, ly] = apply(Mi, wx, wy), g = geom(L);
   if (L.type === 'path' && !L.props.closed) return pointInStroke(g.path, lx, ly, Math.max(L.props.strokeWidth, 10 / ed.ui.zoom / Math.max(scaleOf(M), 0.01)));
+  if (L.type === 'image') return imageHit(L, lx, ly);
   return pointInPath(g.path, lx, ly);
 }
 

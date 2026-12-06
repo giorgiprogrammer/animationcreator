@@ -1,4 +1,4 @@
-import { Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Scissors, Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { sourceDur } from '../../core/audio';
@@ -160,6 +160,7 @@ function SceneInspector() {
             ['I · Ctrl V', 'Import / paste a picture (or drop it on the stage)'],
             ['F8', 'Make a symbol of the selection (Library tab)'],
             ['J', 'Bones: drag a hand or foot, the limb bends'],
+            ['P · X', 'Outline a part of a picture, cut it out (Shift+X keeps the picture whole)'],
             ['F9', 'Ease in-out on selected keys'],
             ['Ctrl wheel', 'Zoom · wheel pans'],
             ['⇧1 ⇧0', 'Fit artboard / 100%'],
@@ -243,6 +244,7 @@ function ShapeFields({ L }: { L: Layer }) {
               <NumField label={`Point ${i + 1} Y`} value={pt[1]} dec={1} onChange={(v) => ed.setPathPoint(i, P.pts[i][0], v)} />
             </div>
           )}
+          {P.closed && P.pts.length >= 3 && <CutBox L={L} />}
           <p className="note">
             {P.pts.length} points.{' '}
             {editing
@@ -268,6 +270,27 @@ function CropPreview({ src, name, aw, ah, L, flip }: { src: string; name: string
   );
 }
 
+/** A closed path: cut the picture under it along this outline. */
+function CutBox({ L }: { L: Layer }) {
+  const pic = ed.cutTarget(L);
+  return (
+    <div className="cutbox">
+      <h5><Scissors size={13} /> Cut out of a picture</h5>
+      {pic ? (
+        <>
+          <div className="btnrow">
+            <button type="button" className="btn primary" onClick={() => ed.cutOut(false)} title="The part becomes a layer; the picture keeps a hole there (X)"><Scissors size={14} /> Cut out</button>
+            <button type="button" className="btn" onClick={() => ed.cutOut(true)} title="The part becomes a layer; the picture stays whole (Shift+X)"><Copy size={14} /> Copy out</button>
+          </div>
+          <p className="note">From <b>{pic.name}</b>. The outline becomes a layer of its own (an arm, the head, the mouth) that turns around its pivot. Name the path first (e.g. Arm) and the part gets that name.</p>
+        </>
+      ) : (
+        <p className="note">Draw this outline over a picture (or select the picture too) to cut that part out.</p>
+      )}
+    </div>
+  );
+}
+
 function ImageFields({ L }: { L: Layer }) {
   const P = L.props, dis = L.locked, a = getAsset(P.asset);
   const [keep, setKeep] = useState(true);
@@ -287,6 +310,15 @@ function ImageFields({ L }: { L: Layer }) {
       <Check label="Keep aspect ratio" checked={keep} onChange={setKeep} />
       <NumField label="Corner radius" value={P.radius} dec={1} min={0} disabled={dis} onChange={(v) => ed.setStatic('radius', v)} />
       <CropFields L={L} />
+      {(P.clips.length > 0 || P.holes.length > 0) && (
+        <div className="cutbox">
+          <h5><Scissors size={13} /> {P.clips.length ? 'Cut-out part' : 'Picture with parts cut out'}</h5>
+          <div className="btnrow">
+            {P.clips.length > 0 && <button type="button" className="btn" disabled={dis} onClick={() => ed.clearCut(L, 'clips')} title="Remove the outline: the whole picture shows again">Show whole picture</button>}
+            {P.holes.length > 0 && <button type="button" className="btn" disabled={dis} onClick={() => ed.clearCut(L, 'holes')} title="Fill the holes left by cut-out parts">Close {P.holes.length} hole{P.holes.length > 1 ? 's' : ''}</button>}
+          </div>
+        </div>
+      )}
       <div className="btnrow" style={{ marginTop: 10 }}>
         <button type="button" className={'btn' + (P.flipX ? ' on' : '')} disabled={dis} aria-pressed={P.flipX}
           onClick={() => ed.act(() => ed.setStatic('flipX', !P.flipX))}><FlipHorizontal2 size={14} /> Flip H</button>

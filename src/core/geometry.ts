@@ -1,4 +1,4 @@
-import type { Layer, LayerProps, LayerState, Pt, Pt2 } from './types';
+import type { Cut, Layer, LayerProps, LayerState, Pt, Pt2 } from './types';
 import { clamp, num } from './util';
 
 export interface Bounds { x: number; y: number; w: number; h: number }
@@ -44,8 +44,11 @@ export function pathD(pts: Pt2[], closed: boolean, smooth: boolean) {
 export function geom(L: Layer): { path: Path2D; b: Bounds } {
   const P = L.props;
   switch (L.type) {
-    case 'rect':
-    case 'image': {
+    case 'image':
+      // a cut-out part: its outline; a whole picture is a (rounded) rectangle like a rect
+      if (P.clips.length) return { path: cutPath(P, P.clips[P.clips.length - 1]), b: cutBounds(P) };
+      return geom({ ...L, type: 'rect' });
+    case 'rect': {
       const path = new Path2D(), r = clamp(P.radius || 0, 0, Math.min(P.w, P.h) / 2);
       rrect(path, -P.w / 2, -P.h / 2, P.w, P.h, r);
       return { path, b: { x: -P.w / 2, y: -P.h / 2, w: P.w, h: P.h } };
@@ -83,6 +86,40 @@ export function geom(L: Layer): { path: Path2D; b: Bounds } {
       return { path, b: { x: x0, y: y0, w: Math.max(...xs) - x0, h: Math.max(...ys) - y0 } };
     }
   }
+}
+
+/** A point of the source picture (fractions) in the image layer's local units, and back. */
+export function srcToLocal(P: LayerProps, u: number, v: number): Pt2 {
+  const cr = cropOf(P);
+  return [(P.flipX ? -1 : 1) * (-P.w / 2 + ((u - cr.x) / cr.w) * P.w), (P.flipY ? -1 : 1) * (-P.h / 2 + ((v - cr.y) / cr.h) * P.h)];
+}
+export function localToSrc(P: LayerProps, x: number, y: number): Pt2 {
+  const cr = cropOf(P), X = (P.flipX ? -1 : 1) * x, Y = (P.flipY ? -1 : 1) * y;
+  return [cr.x + ((X + P.w / 2) / P.w) * cr.w, cr.y + ((Y + P.h / 2) / P.h) * cr.h];
+}
+
+/** An outline of a picture, as a closed local-space path. */
+export const cutPath = (P: LayerProps, c: Cut) => new Path2D(pathD(c.p.map(([u, v]) => srcToLocal(P, u, v)), true, c.s));
+
+/** What is left of a cut picture: the box inside every outline and the visible crop. */
+function cutBounds(P: LayerProps): Bounds {
+  let x0 = -P.w / 2, y0 = -P.h / 2, x1 = P.w / 2, y1 = P.h / 2;
+  for (const c of P.clips) {
+    const q = c.p.map(([u, v]) => srcToLocal(P, u, v)), xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
+    x0 = Math.max(x0, Math.min(...xs)); y0 = Math.max(y0, Math.min(...ys));
+    x1 = Math.min(x1, Math.max(...xs)); y1 = Math.min(y1, Math.max(...ys));
+  }
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w: 0, h: 0 };
+}
+
+/** Is local point (x, y) on what a picture shows: inside its box and outlines, outside its holes? */
+export function imageHit(L: Layer, x: number, y: number) {
+  const P = L.props, r = clamp(P.radius || 0, 0, Math.min(P.w, P.h) / 2), box = new Path2D();
+  rrect(box, -P.w / 2, -P.h / 2, P.w, P.h, r);
+  if (!measure.isPointInPath(box, x, y)) return false;
+  for (const c of P.clips) if (!measure.isPointInPath(cutPath(P, c), x, y)) return false;
+  for (const c of P.holes) if (measure.isPointInPath(cutPath(P, c), x, y)) return false;
+  return true;
 }
 
 /** Source crop of an image layer as fractions of the picture, clamped to valid values. */

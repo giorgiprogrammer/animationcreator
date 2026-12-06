@@ -1,4 +1,6 @@
 export type LayerType = 'rect' | 'ellipse' | 'star' | 'text' | 'path' | 'image' | 'group' | 'camera' | 'symbol';
+/** An outline on a picture, in fractions of the source picture (so crop, flip and size keep it in place); `s` = smooth. */
+export interface Cut { p: Pt2[]; s: boolean }
 /** How a symbol instance runs through the symbol's timeline. */
 export type PlayMode = 'loop' | 'once' | 'pingpong';
 export type Ease = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'bezier' | 'hold';
@@ -82,6 +84,9 @@ export interface LayerProps {
   limit: boolean;
   rmin: number;
   rmax: number;
+  /** pictures: outlines the picture is cut to (all of them apply), and outlines cut out of it (holes) */
+  clips: Cut[];
+  holes: Cut[];
   /** effects (any layer), animatable */
   blur: number;
   brightness: number;

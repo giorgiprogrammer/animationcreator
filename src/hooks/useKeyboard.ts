@@ -119,6 +119,7 @@ export function useKeyboard() {
       if (k === 'i' && !e.shiftKey) { void importImages(); return; }
       if (k === 'g') return ed.toggle('grid');
       if (k === 'k') return ed.keySelected();
+      if (k === 'x' && ed.cutPathLayer()) return ed.cutOut(e.shiftKey);
       if (k === 'l') return ed.act(() => ed.setDocProp('loop', !ed.doc.loop));
       if (k === 'm' && ed.doc.audio.length) return ed.toggleMute();
       if (k === 'c' && !e.shiftKey) return ed.toggleCamView();
