@@ -265,3 +265,18 @@ input[type=color]::-moz-color-swatch{border:1px solid rgba(255,255,255,.18);bord
 .swaplist{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 .chip.on{background:var(--acc);color:#fff}
 .pfoot .ib{width:27px;flex:none}
+/* sound */
+#tl-audio{position:sticky;top:28px;z-index:3;background:var(--bg1);border-bottom:1px solid var(--line2)}
+.tr.aud{height:40px;background:#13161b}
+.tr.aud.sel{background:#16202a}
+.tr.aud .tl-lab{gap:4px}
+.tr.aud .tw{color:var(--mute)}
+.clip{position:absolute;top:4px;bottom:4px;background:rgba(80,190,150,.13);border:1px solid rgba(110,210,170,.35);border-radius:5px;cursor:grab;overflow:hidden}
+.clip.on{border-color:#7fd3b0;box-shadow:0 0 0 1px #7fd3b0;background:rgba(80,190,150,.2)}
+.clip .wave{position:absolute;left:0;top:0;height:100%;pointer-events:none}
+.clip .cn{position:absolute;left:6px;top:1px;font-size:10px;color:#bfe9d6;pointer-events:none;white-space:nowrap;text-shadow:0 1px 2px #000}
+.clip .h{position:absolute;top:0;bottom:0;width:7px;cursor:ew-resize;z-index:1}
+.clip .h.l{left:0}
+.clip .h.r{right:0}
+.clip .h:hover{background:rgba(127,211,176,.45)}
+.tr.aud.hid .clip{opacity:.5}

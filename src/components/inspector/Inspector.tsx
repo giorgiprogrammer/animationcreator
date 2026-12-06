@@ -1,14 +1,16 @@
-import { ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Replace, Ungroup, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
+import { sourceDur } from '../../core/audio';
 import { cropOf } from '../../core/geometry';
 import { kidsOf, shownChild } from '../../core/scene';
 import { BZ_PRESETS, bzOf, EASE_LABEL } from '../../core/easing';
 import { FPS_OPTIONS, TYPE_NAME } from '../../core/model';
 import { hasAnim, PMAP, valueAt } from '../../core/props';
-import type { AnimKey, Ease, Fps, Layer } from '../../core/types';
+import type { AnimKey, AudioClip, Ease, Fps, Layer } from '../../core/types';
+import { num } from '../../core/util';
 import { ed, type KeyEntry } from '../../state/editor';
-import { replaceImageFile } from '../../state/importFiles';
+import { replaceImageFile, replaceSoundFile } from '../../state/importFiles';
 import { useFrameTime, useVersion } from '../../state/hooks';
 import { TypeIcon } from '../icons';
 import { CurveEditor } from './CurveEditor';
@@ -57,6 +59,7 @@ function SceneInspector() {
             ['Ctrl D', 'Duplicate layer'],
             ['Ctrl G / ⇧G', 'Group / ungroup'],
             ['[ ]', 'Previous / next part of a swap group'],
+            ['M', 'Mute / unmute sound in the editor'],
             ['Dbl-click · Esc', 'Step into a group · back out'],
             ['Ctrl click', 'Pick a layer inside a group directly'],
             ['I · Ctrl V', 'Import / paste a picture (or drop it on the stage)'],
@@ -371,15 +374,56 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
   );
 }
 
+/** A sound clip on the timeline. */
+function ClipInspector({ c }: { c: AudioClip }) {
+  const fps = ed.doc.fps, D = ed.doc.duration, src = sourceDur(c), end = c.start + c.dur, s = (v: number) => num(v, 2) + 's';
+  return (
+    <>
+      <section className="sec">
+        <h4><Music size={14} /> Sound</h4>
+        <div className="fw"><span className="cap">Name</span><div className="fld">
+          <TextField label="Sound name" value={c.name} onChange={(v) => ed.act(() => ed.setClip(c, { name: v }))} />
+        </div></div>
+        <div className="g2">
+          <NumField label="Starts at" value={c.start} unit="s" step={1 / fps} dec={3} min={0} onChange={(v) => ed.setClip(c, { start: v })} />
+          <NumField label="Length" value={c.dur} unit="s" step={1 / fps} dec={3} min={0.05} onChange={(v) => ed.setClip(c, { dur: v })} />
+          <NumField label="Trim start" value={c.offset} unit="s" step={1 / fps} dec={3} min={0} onChange={(v) => ed.setClip(c, { offset: v })} />
+          <NumField label="Volume" value={c.volume} mult={100} dec={0} unit="%" min={0} max={2} onChange={(v) => ed.setClip(c, { volume: v })} />
+        </div>
+        <Check label="Mute this sound" checked={c.muted} onChange={(v) => ed.act(() => ed.setClip(c, { muted: v }))} />
+        <div className="btnrow" style={{ marginTop: 10 }}>
+          <button type="button" className="btn" onClick={() => ed.act(() => ed.setClip(c, { start: ed.curT() }))} title="Move the clip so it starts at the playhead">Start at playhead</button>
+          <button type="button" className="btn" onClick={ed.fitToSound} title="Scene length = where the last sound ends">Fit scene to sound</button>
+        </div>
+        <div className="btnrow">
+          <button type="button" className="btn" onClick={() => void replaceSoundFile(c)}><Volume2 size={14} /> Replace…</button>
+          <button type="button" className="btn danger" onClick={() => ed.deleteClip(c.id)}><Trash2 size={14} /> Delete</button>
+        </div>
+        <p className="note">
+          Plays {s(c.start)} – {s(end)} of the scene, from {s(c.offset)} into the {s(src)} recording.
+          {end > D + 1e-6 && ` The last ${s(end - D)} is past the scene end and is not heard.`}
+        </p>
+      </section>
+      <section className="sec tips">
+        <h4>Lip sync</h4>
+        <p className="note" style={{ marginTop: 0 }}>
+          Drag the clip on the timeline to move it, drag its edges to trim. Scrubbing the timeline or stepping frames (, and .) plays a little of the sound:
+          find each syllable, then key the mouth's swap group there ([ ] and ◆).
+        </p>
+      </section>
+    </>
+  );
+}
+
 export function Inspector() {
   useVersion();
   const t = useFrameTime();
-  const L = ed.primary();
+  const L = ed.primary(), clip = L ? null : ed.selClip();
   return (
     <aside id="insp" className="panel" aria-label="Inspector">
       <div className="ph"><SlidersHorizontal size={15} /> Inspector</div>
       <div id="insp-body" className="scroll-y">
-        {L ? <LayerInspector key={L.id} L={L} t={t} /> : <SceneInspector />}
+        {L ? <LayerInspector key={L.id} L={L} t={t} /> : clip ? <ClipInspector key={clip.id} c={clip} /> : <SceneInspector />}
       </div>
     </aside>
   );

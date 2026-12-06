@@ -1,10 +1,10 @@
 import {
-  Download, FilePlus, ImagePlus, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
+  Download, FilePlus, ImagePlus, Music, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
   SlidersHorizontal, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ed, type Tool } from '../state/editor';
-import { importImages, openSceneFile } from '../state/importFiles';
+import { importImages, openSceneFile, pickSounds } from '../state/importFiles';
 import { useVersion } from '../state/hooks';
 import { saveJSON } from '../utils/download';
 import { TYPE_ICONS } from './icons';
@@ -52,6 +52,7 @@ function FileMenu() {
           {item(Save, 'Save JSON', saveJSON, 'Ctrl S')}
           <hr />
           {item(ImagePlus, 'Import image…', importImages, 'I')}
+          {item(Music, 'Import sound…', pickSounds)}
           {item(Download, 'Export…', () => ed.openExport('json'), 'Ctrl E')}
         </div>
       )}

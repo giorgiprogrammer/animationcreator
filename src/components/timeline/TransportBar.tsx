@@ -1,9 +1,10 @@
-import { ChevronLeft, ChevronRight, Diamond, Pause, Play, Repeat, SkipBack, SkipForward, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Diamond, Music, Pause, Play, Repeat, SkipBack, SkipForward, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { useState } from 'react';
 import { FPS_OPTIONS } from '../../core/model';
 import type { Fps } from '../../core/types';
 import { ed } from '../../state/editor';
 import { useFrameTime, useVersion } from '../../state/hooks';
+import { pickSounds } from '../../state/importFiles';
 
 function TimeReadout() {
   const t = useFrameTime();
@@ -44,6 +45,11 @@ export function TransportBar() {
       <button className="ib" onClick={() => ed.jumpKey(1)} title="Next keyframe (Shift+.)" aria-label="Next keyframe"><ChevronRight size={16} /></button>
       <button className="ib" onClick={() => { ed.pauseIfPlaying(); ed.setTime(doc.duration); }} title="Go to end (End)" aria-label="Go to end"><SkipForward size={16} /></button>
       <button className={'ib' + (doc.loop ? ' on' : '')} onClick={() => ed.act(() => ed.setDocProp('loop', !doc.loop))} title="Loop playback (L)" aria-label="Toggle loop" aria-pressed={doc.loop}><Repeat size={16} /></button>
+      <button className="ib" onClick={pickSounds} title="Add sound: music, voice, effects (or drop a sound file on the timeline)" aria-label="Add sound"><Music size={16} /></button>
+      {doc.audio.length > 0 && (
+        <button className={'ib' + (ui.mute ? ' on' : '')} onClick={ed.toggleMute} title={ui.mute ? 'Sound off in the editor (exports keep it)' : 'Mute the editor (M)'}
+          aria-label={ui.mute ? 'Unmute' : 'Mute'} aria-pressed={ui.mute}>{ui.mute ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
+      )}
       <TimeReadout />
       <div className="sep" />
       <label className="mini">FPS

@@ -68,9 +68,9 @@ function WebmTab() {
   const ok = canRecord();
   return (
     <>
-      <p className="desc">Records the scene in real time with MediaRecorder: {doc.duration}s at {doc.fps} fps, {doc.width}×{doc.height}. Keep this tab in front while it records.</p>
+      <p className="desc">Records the scene in real time with MediaRecorder: {doc.duration}s at {doc.fps} fps, {doc.width}×{doc.height}{doc.audio.some((c) => !c.muted) ? ', with its sound' : ''}. Keep this tab in front while it records.</p>
       <div className="pv" ref={host}>
-        {state === 'done' && result && <video src={result.url} controls loop muted autoPlay playsInline />}
+        {state === 'done' && result && <video src={result.url} controls loop muted={!doc.audio.length} autoPlay playsInline />}
       </div>
       <div className="prog"><i style={{ width: progress * 100 + '%' }} /></div>
       <div className="mact">
@@ -115,7 +115,7 @@ export function ExportModal() {
           {tab === 'svg' && svg && (
             <>
               <SvgPreview svg={svg.svg} />
-              <CodePane desc={`A standalone SVG animated with CSS @keyframes (${doc.layers.filter((l) => l.visible).length} visible layers, sampled at ${doc.fps} fps and simplified, ${frames} frames). It plays in any modern browser, in an <img>, or inline.`}
+              <CodePane desc={`A standalone SVG animated with CSS @keyframes (${doc.layers.filter((l) => l.visible).length} visible layers, sampled at ${doc.fps} fps and simplified, ${frames} frames). It plays in any modern browser, in an <img>, or inline.${doc.audio.length ? ' SVG has no sound: use WebM video to keep it.' : ''}`}
                 code={svg.svg} file={base + '.svg'} mime="image/svg+xml" />
             </>
           )}

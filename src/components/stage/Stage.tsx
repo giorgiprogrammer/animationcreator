@@ -162,7 +162,9 @@ export function Stage() {
       setDropping(false);
       const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
       const inside = x >= 0 && y >= 0 && x <= r.width && y <= r.height;
-      void importFiles([...e.dataTransfer!.files], inside ? ed.toWorld(x, y) : undefined);
+      const ruler = document.querySelector('#tl-head .in')?.getBoundingClientRect(), tl = document.getElementById('timeline')?.getBoundingClientRect();
+      const onTl = ruler && tl && e.clientY >= tl.top && e.clientX >= ruler.left && e.clientX <= ruler.right;
+      void importFiles([...e.dataTransfer!.files], inside ? ed.toWorld(x, y) : undefined, onTl ? ((e.clientX - ruler.left) / ruler.width) * ed.doc.duration : undefined);
     };
     addEventListener('dragover', over);
     addEventListener('dragleave', leave);

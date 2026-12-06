@@ -69,5 +69,5 @@ export function characterDoc(): Doc {
 
   add('rect', 'Floor', { x: 480, y: 470, w: 820, h: 6, radius: 3, fill: '#262b36' });
 
-  return { version: 1, name: 'Waving character', width: 960, height: 540, background: '#11141a', duration: 4, fps: 30, loop: true, layers };
+  return { version: 1, name: 'Waving character', width: 960, height: 540, background: '#11141a', duration: 4, fps: 30, loop: true, layers, audio: [] };
 }

@@ -93,6 +93,24 @@ export interface Doc {
   loop: boolean;
   /** index 0 is the top-most layer; a group's descendants always follow it directly */
   layers: Layer[];
+  /** sound clips on the timeline (music, voices, effects) */
+  audio: AudioClip[];
+}
+
+/** A sound placed on the timeline. The sound itself is an asset (kind 'audio'). */
+export interface AudioClip {
+  id: string;
+  name: string;
+  asset: string;
+  /** where the clip starts on the timeline, seconds */
+  start: number;
+  /** seconds cut from the beginning of the sound */
+  offset: number;
+  /** seconds of the sound that play */
+  dur: number;
+  /** 0–2 (1 = as recorded) */
+  volume: number;
+  muted: boolean;
 }
 
 /** Evaluated animatable values of a layer at one moment. */
@@ -111,15 +129,18 @@ export interface LayerState {
   hue: number;
 }
 
-/** An imported picture. Kept outside the document (IndexedDB) and bundled into saved JSON files. */
+/** An imported picture or sound. Kept outside the document (IndexedDB) and bundled into saved JSON files. */
 export interface Asset {
   id: string;
   name: string;
   /** data: URL */
   src: string;
-  /** source pixel size */
+  /** source pixel size (0 for sounds) */
   w: number;
   h: number;
+  kind?: 'audio';
+  /** sounds: length in seconds */
+  dur?: number;
 }
 
 export interface Pt {

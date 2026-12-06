@@ -2,7 +2,7 @@ import type { Asset, Doc } from './types';
 import { uid } from './util';
 
 /*
- * Imported pictures live here, not in the document: undo snapshots and the
+ * Imported pictures and sounds live here, not in the document: undo snapshots and the
  * localStorage autosave only carry the asset id. The pictures themselves are
  * kept in IndexedDB and bundled into saved JSON files.
  */
@@ -16,6 +16,8 @@ let notify = () => {};
 export const onAssetChange = (f: () => void) => { notify = f; };
 
 export const getAsset = (id: string) => store.get(id);
+/** Tell the editor something about the assets changed (a sound finished decoding). */
+export const assetsChanged = () => notify();
 
 export function putAsset(a: Asset, persist = true) {
   if (store.has(a.id)) return;
@@ -38,12 +40,13 @@ export function imageFor(id: string): HTMLImageElement | null {
   return ready.has(id) ? im : null;
 }
 
-const assetIds = (doc: Doc) => new Set(doc.layers.filter((l) => l.type === 'image' && l.props.asset).map((l) => l.props.asset));
+const imageIds = (doc: Doc) => new Set(doc.layers.filter((l) => l.type === 'image' && l.props.asset).map((l) => l.props.asset));
+const assetIds = (doc: Doc) => new Set([...imageIds(doc), ...(doc.audio ?? []).map((c) => c.asset)]);
 
 /** Resolves once every picture the scene uses has decoded (before recording video). */
 export async function imagesReady(doc: Doc) {
   await Promise.all(
-    [...assetIds(doc)].map(async (id) => {
+    [...imageIds(doc)].map(async (id) => {
       imageFor(id);
       const im = imgs.get(id);
       if (im && !ready.has(id)) await im.decode().then(() => { ready.add(id); }, () => {});
@@ -61,12 +64,18 @@ export function sceneData(doc: Doc) {
   return Object.keys(assets).length ? { ...doc, assets } : doc;
 }
 
-/** Register the pictures bundled in an opened scene file. */
+/** Register the pictures and sounds bundled in an opened scene file. */
 export function registerAssets(raw: unknown) {
   if (!raw || typeof raw !== 'object') return;
   for (const [key, v] of Object.entries(raw as Record<string, Partial<Asset>>)) {
-    if (!v || typeof v.src !== 'string' || !v.src.startsWith('data:image/')) continue;
-    putAsset({ id: String(v.id || key), name: String(v.name || 'Image').slice(0, 80), src: v.src, w: +(v.w ?? 0) || 512, h: +(v.h ?? 0) || 512 });
+    if (!v || typeof v.src !== 'string') continue;
+    const id = String(v.id || key);
+    if (v.kind === 'audio') {
+      if (!v.src.startsWith('data:')) continue;
+      putAsset({ id, name: String(v.name || 'Sound').slice(0, 80), src: v.src, w: 0, h: 0, kind: 'audio', dur: Math.max(0.05, +(v.dur ?? 0) || 1) });
+    } else if (v.src.startsWith('data:image/')) {
+      putAsset({ id, name: String(v.name || 'Image').slice(0, 80), src: v.src, w: +(v.w ?? 0) || 512, h: +(v.h ?? 0) || 512 });
+    }
   }
 }
 
@@ -101,13 +110,33 @@ const loadImg = (src: string) =>
     im.src = src;
   });
 
-async function hashId(s: string) {
+async function hashId(s: string, prefix = 'img-') {
   try {
     const h = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(s));
-    return 'img-' + [...new Uint8Array(h).slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    return prefix + [...new Uint8Array(h).slice(0, 8)].map((b) => b.toString(16).padStart(2, '0')).join('');
   } catch {
-    return 'img-' + uid();
+    return prefix + uid();
   }
+}
+
+const SOUND_EXT = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|weba|webm)$/i;
+export const isSoundFile = (f: File) => f.type.startsWith('audio/') || SOUND_EXT.test(f.name);
+const MAX_SOUND = 40e6;
+
+/**
+ * Read a sound file. It is kept as recorded (no re-encoding); decoding it once
+ * checks that the browser can play it and gives its length.
+ */
+export async function fileToSound(f: Blob, name: string, decode: (data: ArrayBuffer) => Promise<AudioBuffer>): Promise<Asset> {
+  if (f.size > MAX_SOUND) throw new Error(`${name} is larger than 40 MB`);
+  const buf = await decode(await f.arrayBuffer());
+  let src = await readDataURL(f);
+  // files without a type (some .opus / .m4a) still need an audio data URL to be recognised later
+  if (!src.startsWith('data:audio/') && !src.startsWith('data:video/')) {
+    const ext = (SOUND_EXT.exec(name)?.[1] ?? 'mpeg').toLowerCase().replace('mp3', 'mpeg').replace('m4a', 'mp4');
+    src = src.replace(/^data:[^;,]*/, 'data:audio/' + ext);
+  }
+  return { id: await hashId(src, 'snd-'), name: name.replace(/\.[a-z0-9]+$/i, '').slice(0, 60) || 'Sound', src, w: 0, h: 0, kind: 'audio', dur: +buf.duration.toFixed(3) };
 }
 
 /**

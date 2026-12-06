@@ -1,11 +1,12 @@
 import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, PALETTE } from '../core/model';
 import { onAssetChange, getAsset } from '../core/assets';
 import { characterDoc } from '../core/demoCharacter';
+import { audioSig, audioTime, playAudio, scrubAudio, setMuted, sourceDur, stopAudio, unlockAudio } from '../core/audio';
 import { cropOf, pictureRect, type Bounds } from '../core/geometry';
 import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, type Mat } from '../core/mat';
 import { ancestors, boundsOf, descendants, flatten, kidsOf, lockedIn, orderLayers, parentMat, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
 import { animProps, EFFECT_KEYS, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
-import type { AnimKey, Asset, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
+import type { AnimKey, Asset, AudioClip, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
@@ -36,6 +37,10 @@ export interface UIState {
   editPt: number | null;
   /** id of the image layer being cropped */
   crop: string | null;
+  /** id of the selected sound clip (the inspector shows it when no layer is selected) */
+  clip: string | null;
+  /** silence the editor's sound (exports keep it) */
+  mute: boolean;
   hover: Layer | null;
   marquee: { a: Pt; b: Pt; base: string[]; scope: string | null } | null;
   mouse: Pt | null;
@@ -92,7 +97,7 @@ class Editor {
     this.ui = {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
-      pen: null, editPath: null, editPt: null, crop: null, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, toast: null,
+      pen: null, editPath: null, editPt: null, crop: null, clip: null, mute: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, toast: null,
     };
   }
 
@@ -186,6 +191,7 @@ class Editor {
   };
   setSel = (ids: string[]) => {
     this.ui.sel = [...new Set(ids)].filter((id) => this.byId(id));
+    this.ui.clip = null;
     const km = this.keyIndex();
     for (const id of [...this.ui.selKeys]) {
       const e = km.get(id);
@@ -257,6 +263,7 @@ class Editor {
     if (!ep) this.ui.editPath = this.ui.editPt = null;
     else if (this.ui.editPt !== null && this.ui.editPt >= ep.props.pts.length) this.ui.editPt = null;
     if (!this.cropLayer()) this.ui.crop = null;
+    if (this.ui.clip && !this.clipById(this.ui.clip)) this.ui.clip = null;
   }
 
   /* ---------- time & playback ---------- */
@@ -273,6 +280,8 @@ class Editor {
   setTime = (t: number) => {
     this.ui.time = clamp(this.frameT(t), 0, this.doc.duration);
     this.checkFrame(true);
+    if (this.ui.playing) this.syncAudio(true);
+    else if (this.doc.audio.length) scrubAudio(this.doc, this.curT(), Math.max(1 / this.doc.fps, 0.06));
   };
   setPlaying = (p: boolean) => {
     if (p && !this.doc.loop && this.ui.time >= this.doc.duration - 1e-6) this.ui.time = 0;
@@ -280,6 +289,7 @@ class Editor {
     this.ui.playing = p;
     this.changed();
     this.checkFrame(true);
+    this.syncAudio(true);
   };
   togglePlay = () => this.setPlaying(!this.ui.playing);
   pauseIfPlaying = () => { if (this.ui.playing) this.setPlaying(false); };
@@ -296,18 +306,31 @@ class Editor {
     if (n != null) this.setTime(n);
     else this.toast(dir < 0 ? 'No earlier keyframe' : 'No later keyframe');
   };
+  private audioKey = '';
+  /** Start, restart or stop the sound to match playback (`force` after a seek). */
+  private syncAudio(force = false) {
+    if (!this.ui.playing) { stopAudio(); this.audioKey = ''; return; }
+    const k = audioSig(this.doc);
+    if (!force && k === this.audioKey) return;
+    this.audioKey = k;
+    playAudio(this.doc, this.ui.time);
+  }
   /** Starts the playback clock; call once. */
   start() {
+    unlockAudio(() => { if (this.ui.playing) this.syncAudio(true); });
     let last = performance.now();
     const loop = (now: number) => {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
       const ui = this.ui;
       if (ui.playing) {
-        ui.time += dt;
+        this.syncAudio();
+        // while sound plays its clock leads; otherwise the frame clock does
+        const at = audioTime();
+        ui.time = at ?? ui.time + dt;
         if (ui.time >= this.doc.duration) {
-          if (this.doc.loop) ui.time %= this.doc.duration;
-          else { ui.time = this.doc.duration; ui.playing = false; this.changed(); }
+          if (this.doc.loop) { ui.time %= this.doc.duration; if (at !== null) this.syncAudio(true); }
+          else { ui.time = this.doc.duration; ui.playing = false; this.syncAudio(); this.changed(); }
         }
         this.checkFrame();
       }
@@ -855,10 +878,83 @@ class Editor {
     });
   };
 
+  /* ---------- sound ---------- */
+  clipById = (id: string) => this.doc.audio.find((c) => c.id === id);
+  selClip = () => (this.ui.clip ? this.clipById(this.ui.clip) ?? null : null);
+  selectClip = (id: string | null) => {
+    this.ui.sel = [];
+    this.ui.selKeys.clear();
+    this.ui.editPath = this.ui.editPt = this.ui.crop = null;
+    this.ui.clip = id && this.clipById(id) ? id : null;
+    this.changed();
+  };
+  /** Place sounds on the timeline from `at` (default: the playhead), one after another. */
+  addSounds = (assets: Asset[], at?: number) => {
+    if (!assets.length) return;
+    const fps = this.doc.fps;
+    let t = clamp(Math.round((at ?? this.curT()) * fps) / fps, 0, Math.max(0, this.doc.duration - 1 / fps));
+    const made: AudioClip[] = [];
+    const D0 = this.doc.duration;
+    this.act(() => {
+      for (const a of assets) {
+        const c: AudioClip = { id: uid(), name: a.name, asset: a.id, start: num(t, 4), offset: 0, dur: num(a.dur ?? 1, 3), volume: 1, muted: false };
+        this.doc.audio.push(c);
+        made.push(c);
+        t += c.dur;
+      }
+      // the scene grows to hold the sound (up to the 120 s limit)
+      const end = Math.max(...made.map((c) => c.start + c.dur));
+      if (end > this.doc.duration) this.doc.duration = clamp(Math.ceil(end * 10) / 10, 0.5, 120);
+    });
+    this.selectClip(made[made.length - 1].id);
+    const grew = this.doc.duration > D0 ? ` · scene length is now ${num(this.doc.duration, 1)}s` : '';
+    this.toast(`Added ${made.length > 1 ? made.length + ' sounds' : made[0].name}${grew} · drag it on the timeline, trim its edges`);
+  };
+  /** Change a clip, keeping its timing valid (call inside begin/end or act). */
+  setClip = (c: AudioClip, patch: Partial<Pick<AudioClip, 'name' | 'start' | 'offset' | 'dur' | 'volume' | 'muted'>>) => {
+    const src = sourceDur(c), MIN = 0.05;
+    if (patch.name !== undefined) c.name = String(patch.name).slice(0, 60) || c.name;
+    if (patch.offset !== undefined) {
+      const o = clamp(patch.offset, 0, Math.max(0, src - MIN));
+      c.dur = clamp(c.dur, MIN, src - o);
+      c.offset = num(o, 4);
+    }
+    if (patch.dur !== undefined) c.dur = num(clamp(patch.dur, MIN, Math.max(MIN, src - c.offset)), 4);
+    if (patch.start !== undefined) c.start = num(clamp(patch.start, 0, this.doc.duration - 1 / this.doc.fps), 4);
+    if (patch.volume !== undefined) c.volume = clamp(num(patch.volume, 3), 0, 2);
+    if (patch.muted !== undefined) c.muted = !!patch.muted;
+    this.changed();
+  };
+  deleteClip = (id = this.ui.clip) => {
+    const c = id ? this.clipById(id) : null;
+    if (!c) return;
+    this.act(() => { this.doc.audio = this.doc.audio.filter((x) => x !== c); });
+    if (this.ui.clip === c.id) this.ui.clip = null;
+    this.changed();
+    this.toast(`Deleted ${c.name}`);
+  };
+  replaceSound = (c: AudioClip, a: Asset) => {
+    this.act(() => { c.asset = a.id; c.name = a.name; c.offset = 0; c.dur = num(a.dur ?? c.dur, 3); });
+    this.toast(`Sound replaced with ${a.name}`);
+  };
+  /** Scene length = where the last sound ends. */
+  fitToSound = () => {
+    if (!this.doc.audio.length) return;
+    const end = Math.max(...this.doc.audio.map((c) => c.start + c.dur));
+    this.act(() => this.setDocProp('duration', Math.ceil(end * this.doc.fps) / this.doc.fps));
+    this.toast(`Scene length is now ${num(this.doc.duration, 2)}s`);
+  };
+  toggleMute = () => {
+    this.ui.mute = !this.ui.mute;
+    setMuted(this.ui.mute);
+    this.changed();
+  };
+
   /* ---------- whole document ---------- */
   replaceDoc = (d: Doc, msg: string) => {
     this.act(() => { this.doc = d; });
     this.ui.sel = [];
+    this.ui.clip = null;
     this.ui.selKeys.clear();
     this.ui.editPath = this.ui.editPt = this.ui.crop = null;
     this.ui.expanded = new Set(d.layers.map((l) => l.id));

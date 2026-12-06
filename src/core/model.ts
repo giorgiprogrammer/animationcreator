@@ -85,12 +85,12 @@ export function demoDoc(): Doc {
 
   return {
     version: 1, name: 'Bouncing intro', width: 960, height: 540, background: '#11141a',
-    duration: 4, fps: 30, loop: true, layers: [title, wave, ball, shadow, star, sq, floor],
+    duration: 4, fps: 30, loop: true, layers: [title, wave, ball, shadow, star, sq, floor], audio: [],
   };
 }
 
 export const blankDoc = (): Doc => ({
-  version: 1, name: 'Untitled scene', width: 960, height: 540, background: '#11141a', duration: 4, fps: 30, loop: true, layers: [],
+  version: 1, name: 'Untitled scene', width: 960, height: 540, background: '#11141a', duration: 4, fps: 30, loop: true, layers: [], audio: [],
 });
 
 /** Validate and repair anything that claims to be a scene (imported JSON, localStorage). */
@@ -108,6 +108,7 @@ export function normalize(input: unknown): Doc {
     fps: (FPS_OPTIONS as number[]).includes(fps) ? (fps as Fps) : 30,
     loop: d.loop !== false,
     layers: [],
+    audio: [],
   };
   const seen = new Set<string>(), idMap = new Map<string, string>();
   const fresh = (id: unknown) => {
@@ -173,5 +174,14 @@ export function normalize(input: unknown): Doc {
     for (const k of L.tracks.swap ?? []) k.v = m(String(k.v));
   }
   o.layers = orderLayers(o.layers);
+  for (const raw of (Array.isArray(d.audio) ? d.audio : []) as Record<string, unknown>[]) {
+    if (!raw || typeof raw.asset !== 'string' || !raw.asset) continue;
+    const n = (v: unknown, def: number) => (isFinite(+(v as number)) ? +(v as number) : def);
+    o.audio.push({
+      id: fresh(raw.id), name: String(raw.name || 'Sound').slice(0, 60), asset: raw.asset,
+      start: Math.max(0, n(raw.start, 0)), offset: Math.max(0, n(raw.offset, 0)), dur: Math.max(0.05, n(raw.dur, 1)),
+      volume: clamp(n(raw.volume, 1), 0, 2), muted: !!raw.muted,
+    });
+  }
   return o;
 }

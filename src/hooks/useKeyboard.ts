@@ -42,7 +42,7 @@ export function useKeyboard() {
         e.preventDefault();
         if (ed.ui.pen) return ed.undoPenPoint();
         if (ed.editPathLayer()) return ed.deletePathPoint();
-        if (ed.ui.selKeys.size) ed.deleteSelectedKeys(); else ed.deleteLayers();
+        if (ed.ui.clip) ed.deleteClip(); else if (ed.ui.selKeys.size) ed.deleteSelectedKeys(); else ed.deleteLayers();
         return;
       }
       if (e.key === 'Escape') {
@@ -105,6 +105,7 @@ export function useKeyboard() {
       if (k === 'g') return ed.toggle('grid');
       if (k === 'k') return ed.keySelected();
       if (k === 'l') return ed.act(() => ed.setDocProp('loop', !ed.doc.loop));
+      if (k === 'm' && ed.doc.audio.length) return ed.toggleMute();
     };
     const up = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || !space.held) return;

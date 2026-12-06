@@ -1,9 +1,10 @@
-import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Volume2, VolumeX } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { EASE_LABEL } from '../../core/easing';
 import { animProps, fmtVal, PMAP, valueAt } from '../../core/props';
+import { drawWave } from '../../core/audio';
 import { ancestors } from '../../core/scene';
-import type { AnimKey, Layer } from '../../core/types';
+import type { AnimKey, AudioClip, Layer } from '../../core/types';
 import { clamp, num } from '../../core/util';
 import { ed } from '../../state/editor';
 import { useFrameTime, useVersion } from '../../state/hooks';
@@ -53,6 +54,59 @@ const nameOf = (id: string) => ed.byId(id)?.name;
 function PropValue({ L, p }: { L: Layer; p: AnimKey }) {
   const t = useFrameTime();
   return <span className="tv" title={fmtVal(p, valueAt(L, p, t), nameOf)}>{fmtVal(p, valueAt(L, p, t), nameOf)}</span>;
+}
+
+/** Waveform of the visible part [t0, t1] of a clip. */
+function Wave({ c, t0, t1 }: { c: AudioClip; t0: number; t1: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const cv = ref.current!, box = cv.parentElement!;
+    const ro = new ResizeObserver(() => setSize({ w: box.clientWidth, h: box.clientHeight }));
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
+  // redraw on every render: the timeline re-renders when the clip changes or its sound finishes decoding
+  useLayoutEffect(() => {
+    const cv = ref.current!, d = window.devicePixelRatio || 1, w = Math.min(8000, size.w), h = size.h;
+    if (!w || !h) return;
+    cv.width = Math.round(w * d);
+    cv.height = Math.round(h * d);
+    cv.style.width = w + 'px';
+    const x = cv.getContext('2d')!;
+    x.setTransform(d, 0, 0, d, 0, 0);
+    x.fillStyle = c.muted ? '#59606e' : '#7fd3b0';
+    drawWave(x, c, t0, t1, w, h);
+  });
+  return <canvas ref={ref} className="wave" aria-hidden="true" />;
+}
+
+function ClipRow({ c }: { c: AudioClip }) {
+  const D = ed.doc.duration, sel = ed.ui.clip === c.id;
+  const t0 = Math.min(c.start, D), t1 = Math.min(D, c.start + c.dur), cut = c.start + c.dur > D + 1e-6;
+  const span = `${num(c.start, 2)}s – ${num(c.start + c.dur, 2)}s`;
+  return (
+    <div className={'tr aud' + (sel ? ' sel' : '') + (c.muted ? ' hid' : '')} data-a={c.id}>
+      <div className="tl-lab">
+        <button className="tw" onClick={() => ed.act(() => ed.setClip(c, { muted: !c.muted }))} title={c.muted ? 'Unmute this sound' : 'Mute this sound'}
+          aria-label={`${c.muted ? 'Unmute' : 'Mute'} ${c.name}`} aria-pressed={c.muted}>
+          {c.muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+        </button>
+        <span className="nm" title={c.name}>{c.name}</span>
+      </div>
+      <div className="tl-trk"><div className="in">
+        {t1 > t0 && (
+          <div className={'clip' + (sel ? ' on' : '')} style={{ left: num((t0 / D) * 100, 4) + '%', width: num(((t1 - t0) / D) * 100, 4) + '%' }}
+            title={`${c.name} · ${span}${cut ? ' · continues past the scene end' : ''} · drag to move, drag an edge to trim`}>
+            <Wave c={c} t0={t0} t1={t1} />
+            <span className="cn">{c.name}</span>
+            <i className="h l" data-h="l" />
+            {!cut && <i className="h r" data-h="r" />}
+          </div>
+        )}
+      </div></div>
+    </div>
+  );
 }
 
 function Playhead({ main, rulerIn }: { main: React.RefObject<HTMLDivElement | null>; rulerIn: React.RefObject<HTMLDivElement | null> }) {
@@ -143,8 +197,44 @@ export function Timeline() {
     addEventListener('pointerup', up);
   };
 
+  /** Move a clip (body) or trim it (edge handles); times snap to frames. */
+  const startClipDrag = (c: AudioClip, h: string | undefined, x0: number) => {
+    const w = rulerInRef.current!.getBoundingClientRect().width, o = { start: c.start, offset: c.offset, dur: c.dur };
+    let begun = false;
+    const mv = (ev: PointerEvent) => {
+      if (!begun) {
+        if (Math.abs(ev.clientX - x0) < 3) return;
+        begun = true;
+        ed.begin();
+      }
+      const fps = ed.doc.fps, dt = ((ev.clientX - x0) / w) * ed.doc.duration, snap = (t: number) => Math.round(t * fps) / fps;
+      if (h === 'l') {
+        const s = clamp(snap(o.start + dt), Math.max(0, o.start - o.offset), o.start + o.dur - 0.05), d = s - o.start;
+        ed.setClip(c, { offset: o.offset + d, dur: o.dur - d, start: s });
+      } else if (h === 'r') ed.setClip(c, { dur: snap(o.start + o.dur + dt) - o.start });
+      else ed.setClip(c, { start: snap(o.start + dt) });
+    };
+    const up = () => {
+      removeEventListener('pointermove', mv);
+      removeEventListener('pointerup', up);
+      if (begun) ed.end();
+    };
+    addEventListener('pointermove', mv);
+    addEventListener('pointerup', up);
+  };
+
   const onRowsDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
+    const arow = target.closest<HTMLElement>('.tr.aud');
+    if (arow) {
+      const c = ed.clipById(arow.dataset.a!);
+      if (!c || target.closest('button')) return;
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      ed.selectClip(c.id);
+      if (target.closest('.clip')) { e.preventDefault(); startClipDrag(c, target.dataset.h, e.clientX); }
+      else if (target.closest('.tl-trk')) { e.preventDefault(); startScrub(e.clientX); }
+      return;
+    }
     const row = target.closest<HTMLElement>('.tr');
     if (!row || target.closest('button')) return;
     const lid = row.dataset.l!, L = ed.byId(lid);
@@ -204,6 +294,7 @@ export function Timeline() {
           </div>
         </div>
         <div id="tl-rows" onPointerDown={onRowsDown} onDoubleClick={onRowsDbl}>
+          {doc.audio.length > 0 && <div id="tl-audio">{doc.audio.map((c) => <ClipRow key={c.id} c={c} />)}</div>}
           {!doc.layers.length && <div className="empty">The timeline fills in as you add layers and keyframes.</div>}
           {doc.layers.filter((L) => !ed.isFolded(L)).map((L) => {
             const sel = ui.sel.includes(L.id), exp = ui.expanded.has(L.id), aps = animProps(L), depth = ancestors(doc, L).length, hid = !ed.shown(L);
