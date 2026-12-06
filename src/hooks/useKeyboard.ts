@@ -59,7 +59,8 @@ export function useKeyboard() {
         return;
       }
       if (e.key === 'Escape') {
-        if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); }
+        if (ed.meshLayer()) ed.exitMeshEdit();
+        else if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); }
         else if (ed.cropLayer()) ed.exitCrop();
         else if (ed.editPathLayer()) ed.exitPathEdit();
         else if (ed.ui.tool !== 'select') ed.setTool('select');
@@ -119,6 +120,7 @@ export function useKeyboard() {
       if (k === 'i' && !e.shiftKey) { void importImages(); return; }
       if (k === 'g') return ed.toggle('grid');
       if (k === 'k') return ed.keySelected();
+      if (k === 'w' && !e.shiftKey) return ed.meshLayer() ? ed.exitMeshEdit() : ed.enterMeshEdit();
       if (k === 'x' && ed.cutPathLayer()) return ed.cutOut(e.shiftKey);
       if (k === 'l') return ed.act(() => ed.setDocProp('loop', !ed.doc.loop));
       if (k === 'm' && ed.doc.audio.length) return ed.toggleMute();

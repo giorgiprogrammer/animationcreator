@@ -2,6 +2,7 @@ import { cloneLayers } from './clipboard';
 import { PROPS, stateAt, valueAt, type PropDef } from './props';
 import { orderLayers } from './scene';
 import { symbolById, symTime } from './symbolLib';
+import { lerpWarp, sameWarp } from './warp';
 import type { AnimKey, Doc, Keyframe, Layer, PropValue } from './types';
 import { hex2rgb, uid } from './util';
 
@@ -22,6 +23,7 @@ export function frameTimes(D: number, fps: number) {
 
 const close = (P: PropDef, a: PropValue, b: PropValue) => {
   if (P.discrete) return a === b;
+  if (P.warp) return sameWarp(String(a), String(b));
   if (P.color) {
     const A = hex2rgb(String(a)), B = hex2rgb(String(b));
     return Math.abs(A[0] - B[0]) + Math.abs(A[1] - B[1]) + Math.abs(A[2] - B[2]) < 1.5;
@@ -30,6 +32,7 @@ const close = (P: PropDef, a: PropValue, b: PropValue) => {
 };
 const mid = (P: PropDef, a: PropValue, b: PropValue, u: number): PropValue => {
   if (P.discrete) return a;
+  if (P.warp) return lerpWarp(String(a), String(b), u);
   if (P.color) {
     const A = hex2rgb(String(a)), B = hex2rgb(String(b));
     return '#' + A.map((c, i) => Math.round(c + (B[i] - c) * u).toString(16).padStart(2, '0')).join('');

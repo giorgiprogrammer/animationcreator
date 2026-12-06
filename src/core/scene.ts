@@ -152,6 +152,7 @@ const EMPTY: Bounds = { x: 0, y: 0, w: 0, h: 0 };
 /** Bounds in the layer's own space; a group spans its visible contents, an instance its symbol's drawing. */
 export function boundsOf(doc: Doc, L: Layer, t: number, ov?: SwapOverride): Bounds {
   if (L.type === 'symbol') return instanceBounds(L, t);
+  if (L.type === 'image') return geom(L, String(valueAt(L, 'warp', t))).b;
   if (L.type !== 'group') return geom(L).b;
   return contentBounds(doc, L.id, t, ov, shownChild(doc, L, t, ov));
 }

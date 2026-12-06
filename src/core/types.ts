@@ -11,7 +11,9 @@ export type AnimKey =
   /** swap groups: id of the child shown (stepped, never blended) */
   | 'swap'
   /** camera: shake strength in px */
-  | 'shake';
+  | 'shake'
+  /** pictures: mesh warp (lattice point offsets, see warp.ts) */
+  | 'warp';
 export type PropValue = number | string;
 export type Fps = 24 | 30 | 60;
 export type Pt2 = [number, number];
@@ -87,6 +89,10 @@ export interface LayerProps {
   /** pictures: outlines the picture is cut to (all of them apply), and outlines cut out of it (holes) */
   clips: Cut[];
   holes: Cut[];
+  /** pictures: mesh warp lattice size (0 = none) and the warp at rest / when not animated */
+  meshC: number;
+  meshR: number;
+  warp: string;
   /** effects (any layer), animatable */
   blur: number;
   brightness: number;
@@ -188,6 +194,7 @@ export interface LayerState {
   saturate: number;
   hue: number;
   shake: number;
+  warp: string;
 }
 
 /** An imported picture or sound. Kept outside the document (IndexedDB) and bundled into saved JSON files. */

@@ -1,4 +1,4 @@
-import { Scissors, Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Grid3x3, Scissors, Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { sourceDur } from '../../core/audio';
@@ -161,6 +161,7 @@ function SceneInspector() {
             ['F8', 'Make a symbol of the selection (Library tab)'],
             ['J', 'Bones: drag a hand or foot, the limb bends'],
             ['P · X', 'Outline a part of a picture, cut it out (Shift+X keeps the picture whole)'],
+            ['W', 'Bend the selected picture with a mesh (drag its points; Esc or W when done)'],
             ['F9', 'Ease in-out on selected keys'],
             ['Ctrl wheel', 'Zoom · wheel pans'],
             ['⇧1 ⇧0', 'Fit artboard / 100%'],
@@ -291,6 +292,55 @@ function CutBox({ L }: { L: Layer }) {
   );
 }
 
+const MESH_SIZES = [3, 4, 6, 8];
+
+/** Mesh warp: bend the picture by dragging the points of a grid laid over it. */
+function WarpBox({ L }: { L: Layer }) {
+  const P = L.props, dis = L.locked, editing = ed.ui.editMesh === L.id, has = P.meshC > 0;
+  const bent = has && !!String(valueAt(L, 'warp', ed.curT())), keyed = !!L.tracks.warp?.length;
+  return (
+    <div className="cutbox">
+      <h5><Grid3x3 size={13} /> Mesh (bend the picture)</h5>
+      {!has ? (
+        <>
+          <div className="btnrow">
+            {MESH_SIZES.slice(0, 3).map((n) => (
+              <button key={n} type="button" className="btn" disabled={dis} onClick={() => ed.addMesh(L, n)}>{n}×{n}</button>
+            ))}
+          </div>
+          <p className="note">Lay a grid over the picture and drag its points to bend it: a cheek puffs, a sleeve curls, a mouth part stretches. Keys animate it (W).</p>
+        </>
+      ) : (
+        <>
+          <div className="btnrow">
+            <button type="button" className={'btn' + (editing ? ' primary' : '')} disabled={dis || !L.visible}
+              onClick={() => (editing ? ed.exitMeshEdit() : ed.enterMeshEdit(L))} title="W">
+              <Grid3x3 size={14} /> {editing ? 'Done bending' : 'Edit mesh'}
+            </button>
+            <KeyButton L={L} p="warp" />
+          </div>
+          <div className="btnrow">
+            <button type="button" className="btn" disabled={dis || !bent} onClick={() => ed.resetWarp(L)} title="Back to the unbent picture (a key, if Warp is animated)">
+              <RotateCcw size={14} /> Straighten
+            </button>
+            <button type="button" className="btn danger" disabled={dis} onClick={() => ed.removeMesh(L)}><Trash2 size={14} /> Remove mesh</button>
+          </div>
+          <SelectField label="Grid" value={String(P.meshC)} disabled={dis}
+            options={MESH_SIZES.map((n) => [String(n), `${n} × ${n}`] as [string, string])}
+            onChange={(v) => { if (+v !== P.meshC && (!bent && !keyed || confirm('A new grid starts unbent: the bending and its keys go. Go on?'))) ed.addMesh(L, +v); }} />
+          <Check label="Soft: neighbouring points follow" checked={ed.ui.meshSoft} onChange={ed.setMeshSoft} />
+          <p className="note">
+            {editing
+              ? 'Drag a point on the stage; Alt while dragging flips Soft. Click outside the picture, Esc or W when done.'
+              : 'Bent pictures animate like any property: ◆ keys the bend at the playhead, and it blends smoothly between keys.'}
+            {' '}SVG export shows the picture unbent.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 function ImageFields({ L }: { L: Layer }) {
   const P = L.props, dis = L.locked, a = getAsset(P.asset);
   const [keep, setKeep] = useState(true);
@@ -310,6 +360,7 @@ function ImageFields({ L }: { L: Layer }) {
       <Check label="Keep aspect ratio" checked={keep} onChange={setKeep} />
       <NumField label="Corner radius" value={P.radius} dec={1} min={0} disabled={dis} onChange={(v) => ed.setStatic('radius', v)} />
       <CropFields L={L} />
+      <WarpBox L={L} />
       {(P.clips.length > 0 || P.holes.length > 0) && (
         <div className="cutbox">
           <h5><Scissors size={13} /> {P.clips.length ? 'Cut-out part' : 'Picture with parts cut out'}</h5>
@@ -458,7 +509,7 @@ function KeySection({ es }: { es: KeyEntry[] }) {
         <>
           <div className="g2">
             <NumField label="Frame" value={Math.round(e.k.t * ed.doc.fps)} dec={0} min={0} int lazy disabled={dis} onChange={(v) => ed.setKeyFrame(v)} />
-            {!P.color && !P.discrete && (
+            {!P.color && !P.discrete && !P.warp && (
               <NumField label="Value" value={e.k.v as number} mult={P.mult} dec={P.dec} unit={P.unit} min={P.min} max={P.max} disabled={dis}
                 onChange={(v) => ed.setKeyValue(v)} />
             )}

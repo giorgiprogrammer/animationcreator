@@ -3,13 +3,15 @@ import { steady, type Sample } from '../../core/brush';
 import { BrushBar } from './BrushBar';
 import { BoneBar } from './BoneBar';
 import { boneAt } from './bonesView';
+import { meshHover, meshPtAt } from './meshView';
+import { meshRect } from '../../core/warp';
 import { ikChain, solveIK } from '../../core/bones';
 import { motionHit, type MotionHit } from './motionPath';
 import { geom, imageHit, pictureRect, pointInPath, pointInStroke, type Bounds } from '../../core/geometry';
 import { apply, applyV, det, ID, inv, mul, scaleOf, translate, type Mat } from '../../core/mat';
 import { symbolById, symTime } from '../../core/symbolLib';
 import { mkLayer } from '../../core/model';
-import { numAt, stateAt } from '../../core/props';
+import { numAt, stateAt, valueAt } from '../../core/props';
 import { ancestors, kidsOf, placeAll } from '../../core/scene';
 import type { Layer, LayerState, Pt, Pt2 } from '../../core/types';
 import { clamp, num } from '../../core/util';
@@ -39,6 +41,7 @@ type Drag =
   | { k: 'move'; w0: Pt; moved: boolean; starts: { L: Layer; x: number; y: number; Pinv: Mat }[]; holds?: Hold[] }
   | { k: 'scale'; L: Layer; S0: LayerState; i: number; b: Bounds; Pinv: Mat; moved: boolean; holds?: Hold[] }
   | { k: 'rot'; L: Layer; S0: LayerState; c: Pt; sign: number; prev: number; acc: number; moved: boolean; holds?: Hold[] }
+  | { k: 'mesh'; L: Layer; Mi: Mat; d0: Float64Array; wts: Float64Array; g0: Pt2 }
   | { k: 'ik'; eff: Layer; local: Pt2; chain: Layer[]; holds: Hold[]; moved: boolean }
   | { k: 'pivot'; L: Layer; M: Mat; Mi: Mat; b: Bounds }
   | { k: 'vertex'; L: Layer; i: number; Mi: Mat }
@@ -94,7 +97,7 @@ function hitDrawn(L: Layer, M: Mat, t: number, wx: number, wy: number, depth: nu
   if (!Mi) return false;
   const [lx, ly] = apply(Mi, wx, wy), g = geom(L);
   if (L.type === 'path' && !L.props.closed) return pointInStroke(g.path, lx, ly, Math.max(L.props.strokeWidth, 10 / ed.ui.zoom / Math.max(scaleOf(M), 0.01)));
-  if (L.type === 'image') return imageHit(L, lx, ly);
+  if (L.type === 'image') return imageHit(L, lx, ly, String(valueAt(L, 'warp', t)));
   return pointInPath(g.path, lx, ly);
 }
 
@@ -367,6 +370,19 @@ export function Stage() {
         }
         return;
       }
+      const ML = ed.meshLayer();
+      if (ML) {
+        const mi = meshPtAt(ML, s.x, s.y), Mi = inv(ed.worldMat(ML));
+        if (mi >= 0 && Mi) {
+          ed.pauseIfPlaying();
+          ed.begin();
+          ed.dragging = true;
+          drag = { k: 'mesh', L: ML, Mi, d0: ed.warpNow(ML), wts: ed.meshWeights(ML, mi, e.altKey ? !ed.ui.meshSoft : ed.ui.meshSoft), g0: apply(Mi, w.x, w.y) };
+          return;
+        }
+        if (hitLeaf(w.x, w.y) === ML) return;
+        ed.exitMeshEdit(); // clicked elsewhere: done bending, treat it as a normal click
+      }
       const CL = ed.cropLayer();
       if (CL) {
         const h = cropHit(CL, s.x, s.y, w), Mi = inv(ed.worldMat(CL)), P = CL.props;
@@ -455,6 +471,13 @@ export function Stage() {
       if (ed.ui.rulers || ed.ui.pen || ed.ui.tool === 'brush') ed.redraw();
       if (!drag) {
         let cur = baseCursor();
+        const ML = ed.meshLayer();
+        if (ML && ed.ui.tool === 'select' && !space.held) {
+          const mi = meshPtAt(ML, s.x, s.y);
+          cv.style.cursor = mi >= 0 ? 'move' : 'default';
+          if (mi !== meshHover.i) { meshHover.i = mi; ed.redraw(); }
+          return;
+        }
         const CL = ed.cropLayer();
         if (CL && ed.ui.tool === 'select' && !space.held) {
           const h = cropHit(CL, s.x, s.y, w);
@@ -486,6 +509,16 @@ export function Stage() {
       }
       const d = drag;
       switch (d.k) {
+        case 'mesh': {
+          const q = apply(d.Mi, w.x, w.y), B = meshRect(d.L.props), dx = (q[0] - d.g0[0]) / B.w, dy = (q[1] - d.g0[1]) / B.h;
+          const out = Float64Array.from(d.d0);
+          for (let k = 0; k < d.wts.length; k++) {
+            out[2 * k] += d.wts[k] * dx;
+            out[2 * k + 1] += d.wts[k] * dy;
+          }
+          ed.setWarp(d.L, out);
+          break;
+        }
         case 'ik': {
           if (!d.moved) { d.moved = true; ed.pauseIfPlaying(); cv.style.cursor = 'grabbing'; }
           ed.setRotations(solveIK(ed.doc, ed.curT(), d.chain, d.eff, d.local, [w.x, w.y]));

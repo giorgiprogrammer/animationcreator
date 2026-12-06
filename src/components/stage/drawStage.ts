@@ -6,6 +6,7 @@ import { drawLayers, drawPlaced, drawSome } from '../../core/render';
 import { strokeOutline } from '../../core/brush';
 import { drawMotion } from './motionPath';
 import { drawBones, drawPins } from './bonesView';
+import { drawMesh, meshHover } from './meshView';
 import { activeCamera, cameraView, cornersOf, placeAll } from '../../core/scene';
 import type { Layer, Pt } from '../../core/types';
 import { ed, RULER } from '../../state/editor';
@@ -279,10 +280,12 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
     c.restore();
   }
   // selection boxes + transform handles
-  const sel = ed.selLayers().filter((l) => ed.shown(l)), EL = ed.editPathLayer(), CL = ed.cropLayer();
+  const sel = ed.selLayers().filter((l) => ed.shown(l)), EL = ed.editPathLayer(), CL = ed.cropLayer(), ML = ed.meshLayer();
+  if (ML) drawMesh(c, ML, meshHover.i);
+  else meshHover.i = -1;
   if (CL) drawCrop(c, CL, t);
   for (const L of sel) {
-    if (L === EL || L === CL) continue;
+    if (L === EL || L === CL || L === ML) continue;
     const cs = screenCorners(L, t), locked = ed.isLocked(L);
     c.save();
     c.strokeStyle = locked ? '#7d838e' : ACC;

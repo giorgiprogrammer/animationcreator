@@ -1,8 +1,10 @@
 import { imageFor } from './assets';
-import { cropOf, fontOf, geom, cutPath } from './geometry';
+import { drawWarpedGL } from './warpGL';
+import { cropOf, fontOf, geom, cutPath, localToSrc, warpedOutlines } from './geometry';
+import { meshOf, warpPt, type Mesh } from './warp';
 import { filterCss } from './props';
 import { cameraView, placeAll, type Placed, type SwapOverride } from './scene';
-import type { Doc, Layer, LayerState } from './types';
+import type { Doc, Layer, LayerState, Pt2 } from './types';
 import { symbolById, symTime } from './symbolLib';
 
 /** Draw one placed layer with its world transform, inherited opacity and effects. */
@@ -65,7 +67,7 @@ function drawShape(c: CanvasRenderingContext2D, L: Layer, S: LayerState) {
   const P = L.props;
   c.lineJoin = 'round';
   c.lineCap = 'round';
-  if (L.type === 'image') drawImageLayer(c, L);
+  if (L.type === 'image') drawImageLayer(c, L, S.warp);
   else if (L.type === 'text') {
     c.font = fontOf(P);
     c.textAlign = 'center';
@@ -91,8 +93,86 @@ function drawShape(c: CanvasRenderingContext2D, L: Layer, S: LayerState) {
   }
 }
 
-function drawImageLayer(c: CanvasRenderingContext2D, L: Layer) {
-  const P = L.props, { path } = geom(L), img = imageFor(P.asset);
+/**
+ * A bent picture, inside its outlines: on the GPU when it can (warpGL), else triangle by triangle over
+ * a grid that follows the mesh, each an affine piece of the picture (slightly enlarged against seams).
+ */
+function drawWarped(c: CanvasRenderingContext2D, L: Layer, img: HTMLImageElement, m: Mesh) {
+  const P = L.props, iw = img.naturalWidth || 512, ih = img.naturalHeight || 512;
+  const o = warpedOutlines(P, m);
+  c.save();
+  c.clip(o.box);
+  for (const p of o.clips) c.clip(p);
+  for (const p of o.holes) {
+    const h = new Path2D();
+    h.rect(-1e5, -1e5, 2e5, 2e5);
+    h.addPath(p);
+    c.clip(h, 'evenodd');
+  }
+  if (drawWarpedGL(c, P, img, m)) {
+    c.restore();
+    return;
+  }
+  const T = c.getTransform(), px = 1 / Math.max(1e-6, Math.sqrt(Math.abs(T.a * T.d - T.b * T.c)));
+  const N = Math.min(32, m.c * 4), M = Math.min(32, m.r * 4);
+  const src: Pt2[] = [], dst: Pt2[] = [];
+  for (let j = 0; j <= M; j++)
+    for (let i = 0; i <= N; i++) {
+      const x = m.x + (m.w * i) / N, y = m.y + (m.h * j) / M, s = localToSrc(P, x, y);
+      src.push([s[0] * iw, s[1] * ih]);
+      dst.push(warpPt(m, x, y));
+    }
+  const at = (i: number, j: number) => j * (N + 1) + i;
+  for (let j = 0; j < M; j++)
+    for (let i = 0; i < N; i++) {
+      const a = at(i, j), b = at(i + 1, j), d = at(i, j + 1), e = at(i + 1, j + 1);
+      tri(c, img, src[a], src[b], src[e], dst[a], dst[b], dst[e], px);
+      tri(c, img, src[a], src[e], src[d], dst[a], dst[e], dst[d], px);
+    }
+  c.restore();
+}
+
+/** One triangle of a picture (source pixels s0..s2) drawn onto d0..d2. */
+function tri(c: CanvasRenderingContext2D, img: HTMLImageElement, s0: Pt2, s1: Pt2, s2: Pt2, d0: Pt2, d1: Pt2, d2: Pt2, px: number) {
+  const den = (s1[0] - s0[0]) * (s2[1] - s0[1]) - (s2[0] - s0[0]) * (s1[1] - s0[1]);
+  if (Math.abs(den) < 1e-9) return;
+  // affine map: source → destination
+  const ux = s1[0] - s0[0], uy = s1[1] - s0[1], vx = s2[0] - s0[0], vy = s2[1] - s0[1];
+  const ax = d1[0] - d0[0], ay = d1[1] - d0[1], bx = d2[0] - d0[0], by = d2[1] - d0[1];
+  const A = (ax * vy - bx * uy) / den, B = (ay * vy - by * uy) / den, C = (bx * ux - ax * vx) / den, D = (by * ux - ay * vx) / den;
+  const E = d0[0] - A * s0[0] - C * s0[1], F = d0[1] - B * s0[0] - D * s0[1];
+  // grow the triangle a little around its middle, against seams
+  const cx = (d0[0] + d1[0] + d2[0]) / 3, cy = (d0[1] + d1[1] + d2[1]) / 3;
+  const grow = (p: Pt2): Pt2 => {
+    const dx = p[0] - cx, dy = p[1] - cy, l = Math.hypot(dx, dy) || 1;
+    return [p[0] + (dx / l) * px * 0.75, p[1] + (dy / l) * px * 0.75];
+  };
+  const g0 = grow(d0), g1 = grow(d1), g2 = grow(d2);
+  c.save();
+  c.beginPath();
+  c.moveTo(g0[0], g0[1]);
+  c.lineTo(g1[0], g1[1]);
+  c.lineTo(g2[0], g2[1]);
+  c.closePath();
+  c.clip();
+  c.transform(A, B, C, D, E, F);
+  const x0 = Math.max(0, Math.floor(Math.min(s0[0], s1[0], s2[0])) - 2), y0 = Math.max(0, Math.floor(Math.min(s0[1], s1[1], s2[1])) - 2);
+  const x1 = Math.min(img.naturalWidth || 512, Math.ceil(Math.max(s0[0], s1[0], s2[0])) + 2), y1 = Math.min(img.naturalHeight || 512, Math.ceil(Math.max(s0[1], s1[1], s2[1])) + 2);
+  if (x1 > x0 && y1 > y0) c.drawImage(img, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+  c.restore();
+}
+
+function drawImageLayer(c: CanvasRenderingContext2D, L: Layer, warp: string) {
+  const P = L.props, { path } = geom(L, warp), img = imageFor(P.asset), m = meshOf(P, warp);
+  if (m && img) {
+    drawWarped(c, L, img, m);
+    if (P.strokeWidth > 0) {
+      c.lineWidth = P.strokeWidth;
+      c.strokeStyle = P.stroke;
+      c.stroke(path);
+    }
+    return;
+  }
   c.save();
   if (P.radius > 0) c.clip(geom({ ...L, type: 'rect' }).path);
   // cut out: only inside every outline, and not in the holes

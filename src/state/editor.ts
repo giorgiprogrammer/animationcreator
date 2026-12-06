@@ -14,6 +14,7 @@ import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, layerM
 import { setSymbolSource, usedBy } from '../core/symbolLib';
 import { breakInstance } from '../core/symbols';
 import { ikChain, solveIK, tipLocal, tipWorld } from '../core/bones';
+import { fmtWarp, parseWarp } from '../core/warp';
 import { animProps, EFFECT_KEYS, hasAnim, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
 import type { AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
@@ -47,6 +48,10 @@ export interface UIState {
   pen: { pts: Pt2[] } | null;
   /** id of the path layer whose points are being edited */
   editPath: string | null;
+  /** picture whose warp mesh is being edited */
+  editMesh: string | null;
+  /** mesh editing: a dragged point pulls its neighbours too */
+  meshSoft: boolean;
   /** selected point index while editing a path */
   editPt: number | null;
   /** id of the image layer being cropped */
@@ -144,7 +149,7 @@ class Editor {
     this.ui = {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
-      pen: null, editPath: null, editPt: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
+      pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
       brush: { size: 6, color: '#ffffff', pressure: true, erase: false, steady: 0.45, hold: 2 }, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
       bones: { chain: 2 }, ikHover: null,
@@ -254,6 +259,7 @@ class Editor {
       if (!e || !this.ui.sel.includes(e.L.id)) this.ui.selKeys.delete(id);
     }
     if (this.ui.editPath && (this.ui.sel.length !== 1 || this.ui.sel[0] !== this.ui.editPath)) this.ui.editPath = this.ui.editPt = null;
+    if (this.ui.editMesh && (this.ui.sel.length !== 1 || this.ui.sel[0] !== this.ui.editMesh)) this.ui.editMesh = null;
     if (this.ui.crop && (this.ui.sel.length !== 1 || this.ui.sel[0] !== this.ui.crop)) this.ui.crop = null;
     this.changed();
   };
@@ -945,7 +951,7 @@ class Editor {
   selectClip = (id: string | null) => {
     this.ui.sel = [];
     this.ui.selKeys.clear();
-    this.ui.editPath = this.ui.editPt = this.ui.crop = null;
+    this.ui.editPath = this.ui.editPt = this.ui.crop = this.ui.editMesh = null;
     this.ui.clip = id && this.clipById(id) ? id : null;
     this.changed();
   };
@@ -1085,6 +1091,70 @@ class Editor {
       this.setProp(L, 'rotation', 0);
     });
   };
+
+  /* ---------- mesh warp (pictures) ---------- */
+  /** The picture whose mesh is being edited, if it is still editable. */
+  meshLayer = () => {
+    const id = this.ui.editMesh, L = id ? this.byId(id) : undefined;
+    return L && L.type === 'image' && L.props.meshC > 0 && !this.isLocked(L) && this.shown(L) ? L : null;
+  };
+  /** Give a picture an n × n mesh (any warp it had is dropped) and start editing it. */
+  addMesh = (L: Layer, n: number) => {
+    if (L.type !== 'image' || this.isLocked(L)) return;
+    this.act(() => {
+      L.props.meshC = L.props.meshR = n;
+      L.props.warp = '';
+      delete L.tracks.warp;
+    });
+    this.enterMeshEdit(L);
+  };
+  removeMesh = (L: Layer) => {
+    if (L.type !== 'image' || this.isLocked(L)) return;
+    this.act(() => {
+      L.props.meshC = L.props.meshR = 0;
+      L.props.warp = '';
+      delete L.tracks.warp;
+    });
+    this.exitMeshEdit();
+  };
+  enterMeshEdit = (L: Layer | null = this.primary()) => {
+    if (!L || L.type !== 'image') return this.toast('Select a picture to bend it with a mesh');
+    if (this.isLocked(L)) return this.toast('Unlock the layer to bend it');
+    if (!L.props.meshC) return this.addMesh(L, 4);
+    if (this.ui.tool !== 'select') this.setTool('select');
+    this.ui.sel = [L.id];
+    this.ui.crop = this.ui.editPath = this.ui.editPt = null;
+    this.ui.editMesh = L.id;
+    this.changed();
+    this.toast('Bend the picture: drag the mesh points · Soft pulls the neighbours too · Esc or W when done');
+  };
+  exitMeshEdit = () => {
+    if (!this.ui.editMesh) return;
+    this.ui.editMesh = null;
+    this.changed();
+  };
+  /** The current warp at the playhead as numbers (zeros at rest). */
+  warpNow = (L: Layer): Float64Array => {
+    const n = 2 * (L.props.meshC + 1) * (L.props.meshR + 1), d = parseWarp(String(valueAt(L, 'warp', this.curT())));
+    return d && d.length === n ? Float64Array.from(d) : new Float64Array(n);
+  };
+  /** Write a warp (a key where Warp is animated or auto-key is on). Call inside begin()/end(). */
+  setWarp = (L: Layer, d: ArrayLike<number>) => { this.setProp(L, 'warp', fmtWarp(d)); this.changed(); };
+  /** How much each mesh point follows when point i is dragged (soft: a falloff over about one cell). */
+  meshWeights = (L: Layer, i: number, soft = this.ui.meshSoft) => {
+    const c = L.props.meshC, r = L.props.meshR, n = (c + 1) * (r + 1), w = new Float64Array(n);
+    const ix = i % (c + 1), iy = Math.floor(i / (c + 1));
+    for (let k = 0; k < n; k++) {
+      const dx = (k % (c + 1)) - ix, dy = Math.floor(k / (c + 1)) - iy;
+      w[k] = k === i ? 1 : soft ? Math.exp(-(dx * dx + dy * dy) / 1.1) : 0;
+    }
+    return w;
+  };
+  resetWarp = (L: Layer) => {
+    if (this.isLocked(L)) return;
+    this.act(() => this.setProp(L, 'warp', ''));
+  };
+  setMeshSoft = (on: boolean) => { this.ui.meshSoft = on; this.changed(); };
 
   /* ---------- cut out (pictures) ---------- */
   /** A closed outline drawn with the pen: the selected (or else the last) closed path. */
@@ -1357,7 +1427,7 @@ class Editor {
     this.ui.sel = [];
     this.ui.clip = null;
     this.ui.selKeys.clear();
-    this.ui.editPath = this.ui.editPt = this.ui.crop = null;
+    this.ui.editPath = this.ui.editPt = this.ui.crop = this.ui.editMesh = null;
     this.ui.hover = null;
     this.ui.expanded = new Set(this.doc.layers.map((l) => l.id));
     this.ui.time = Math.min(this.ui.time, this.doc.duration);
@@ -2020,7 +2090,7 @@ class Editor {
   /* ---------- tools, pen ---------- */
   setTool = (t: Tool) => {
     if (this.ui.tool === 'pen' && t !== 'pen' && this.ui.pen) this.finishPen(false);
-    if (t !== 'select') this.ui.editPath = this.ui.editPt = this.ui.crop = null;
+    if (t !== 'select') this.ui.editPath = this.ui.editPt = this.ui.crop = this.ui.editMesh = null;
     this.ui.tool = t;
     this.changed();
   };

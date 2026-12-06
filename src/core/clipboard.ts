@@ -2,6 +2,7 @@ import { ensureAssets, getAsset, registerAssets } from './assets';
 import { isEase } from './easing';
 import { normalize } from './model';
 import { PMAP } from './props';
+import { cleanWarp } from './warp';
 import type { AnimKey, Asset, AudioClip, Bz, Ease, Layer, PropValue, SymbolDef } from './types';
 import { clamp, isHex, uid } from './util';
 
@@ -124,7 +125,7 @@ export function parseClip(text: string | null | undefined): Clip | null {
         if (!k || !finite(k.l) || !finite(k.dt) || typeof k.p !== 'string') continue;
         const P = PMAP[k.p as AnimKey];
         if (!P || (k.l as number) < 0 || (k.l as number) >= layers.length) continue;
-        const v = P.discrete ? String(k.v ?? '') : P.color ? (isHex(k.v) ? k.v.toLowerCase() : null) : finite(k.v) ? (k.v as number) : null;
+        const v = P.warp ? cleanWarp(k.v) : P.discrete ? String(k.v ?? '') : P.color ? (isHex(k.v) ? k.v.toLowerCase() : null) : finite(k.v) ? (k.v as number) : null;
         if (v === null) continue;
         const item: KeyItem = { l: Math.floor(k.l as number), p: k.p as AnimKey, dt: Math.max(0, k.dt as number), v, ease: P.discrete ? 'hold' : isEase(k.ease) ? k.ease : 'linear' };
         if (Array.isArray(k.bz) && k.bz.length === 4 && k.bz.every(finite)) item.bz = k.bz as Bz;

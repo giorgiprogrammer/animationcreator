@@ -1,5 +1,6 @@
 import { easeFn } from './easing';
 import { curvePos } from './motion';
+import { lerpWarp } from './warp';
 import type { AnimKey, Keyframe, Layer, LayerState, PropValue } from './types';
 import { hex2rgb, num, rgb2hex } from './util';
 
@@ -15,6 +16,8 @@ export interface PropDef {
   color?: boolean;
   /** stepped value (no blending between keys) */
   discrete?: boolean;
+  /** mesh warp: a list of offsets, blended point by point */
+  warp?: boolean;
 }
 
 export const PROPS: PropDef[] = [
@@ -32,6 +35,7 @@ export const PROPS: PropDef[] = [
   { k: 'hue', label: 'Hue', step: 1, dec: 0, unit: '°' },
   { k: 'swap', label: 'Show', step: 1, dec: 0, discrete: true },
   { k: 'shake', label: 'Shake', step: 0.5, dec: 1, unit: 'px', min: 0, max: 200 },
+  { k: 'warp', label: 'Warp', step: 1, dec: 0, warp: true },
 ];
 
 export const EFFECT_KEYS = ['blur', 'brightness', 'contrast', 'saturate', 'hue'] as const;
@@ -40,6 +44,7 @@ export const PMAP = Object.fromEntries(PROPS.map((p) => [p.k, p])) as Record<Ani
 
 export function lerpVal(p: AnimKey, a: PropValue, b: PropValue, u: number): PropValue {
   if (PMAP[p].discrete) return a;
+  if (PMAP[p].warp) return lerpWarp(String(a), String(b), u);
   if (PMAP[p].color) {
     const A = hex2rgb(String(a)), B = hex2rgb(String(b));
     return rgb2hex(A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u, A[2] + (B[2] - A[2]) * u);
@@ -51,6 +56,7 @@ export function lerpVal(p: AnimKey, a: PropValue, b: PropValue, u: number): Prop
 export const fmtVal = (p: AnimKey, v: PropValue, nameOf?: (id: string) => string | undefined) => {
   const P = PMAP[p];
   if (P.discrete) return (nameOf && nameOf(String(v))) || (v ? String(v) : 'top layer');
+  if (P.warp) return v ? 'bent' : 'at rest';
   return P.color ? String(v) : num((v as number) * (P.mult ?? 1), P.dec) + (P.unit ?? '');
 };
 
@@ -76,7 +82,7 @@ export function valueAt(L: Layer, p: AnimKey, t: number): PropValue {
   return lerpVal(p, a.v, b.v, f((t - a.t) / (b.t - a.t)));
 }
 
-export const numAt = (L: Layer, p: Exclude<AnimKey, 'fill' | 'swap'>, t: number) => valueAt(L, p, t) as number;
+export const numAt = (L: Layer, p: Exclude<AnimKey, 'fill' | 'swap' | 'warp'>, t: number) => valueAt(L, p, t) as number;
 
 export const stateAt = (L: Layer, t: number): LayerState => ({
   x: numAt(L, 'x', t),
@@ -92,6 +98,7 @@ export const stateAt = (L: Layer, t: number): LayerState => ({
   saturate: numAt(L, 'saturate', t),
   hue: numAt(L, 'hue', t),
   shake: numAt(L, 'shake', t),
+  warp: L.type === 'image' ? String(valueAt(L, 'warp', t)) : '',
 });
 
 /**

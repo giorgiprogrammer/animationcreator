@@ -1,5 +1,6 @@
 import { isEase } from './easing';
 import { PLAY_MODES } from './symbolLib';
+import { cleanWarp } from './warp';
 import { PROPS } from './props';
 import { orderLayers } from './scene';
 import type { Cut, Project, SymbolDef, Transition, TransitionType, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
@@ -61,7 +62,7 @@ export function baseProps(type: LayerType): LayerProps {
     pts: [], closed: false, smooth: false,
     asset: '', flipX: false, flipY: false, swapMode: false, swap: '', cropX: 0, cropY: 0, cropW: 1, cropH: 1,
     blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0, shake: 0, shakeSpeed: 8, orient: false,
-    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90, clips: [], holes: [],
+    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90, clips: [], holes: [], meshC: 0, meshR: 0, warp: '',
   };
   if (type === 'rect') b.radius = 12;
   if (type === 'star') b.fill = '#f2c14e';
@@ -193,6 +194,7 @@ export function normalize(input: unknown): Doc {
         out.pts = Array.isArray(v) ? v.filter((p) => Array.isArray(p) && p.length >= 2).map((p) => [+p[0] || 0, +p[1] || 0]) : [];
       else if (key === 'fill' || key === 'stroke') out[key] = isHex(v) ? v.toLowerCase() : bv;
       else if (key === 'clips' || key === 'holes') out[key] = cutsOf(v);
+      else if (key === 'warp') out.warp = cleanWarp(v);
       else out[key] = String(v);
     }
     if (!PLAY_MODES.includes(props.play)) props.play = 'loop';
@@ -201,6 +203,8 @@ export function normalize(input: unknown): Doc {
     props.offset = Math.max(0, props.offset);
     props.rmin = clamp(props.rmin, -3600, 3600);
     props.rmax = clamp(props.rmax, -3600, 3600);
+    props.meshC = Math.round(clamp(props.meshC, 0, 16));
+    props.meshR = Math.round(clamp(props.meshR, 0, 16));
     const lid = fresh(raw.id);
     if (raw.id && !idMap.has(String(raw.id))) idMap.set(String(raw.id), lid);
     const L: Layer = {
@@ -217,7 +221,7 @@ export function normalize(input: unknown): Doc {
           const kf: Keyframe = {
             id: fresh(k.id),
             t: Math.max(0, +(k.t as number)),
-            v: p.discrete ? String(k.v ?? '') : p.color ? (isHex(k.v) ? k.v.toLowerCase() : '#ffffff') : isFinite(+(k.v as number)) ? +(k.v as number) : 0,
+            v: p.warp ? cleanWarp(k.v) : p.discrete ? String(k.v ?? '') : p.color ? (isHex(k.v) ? k.v.toLowerCase() : '#ffffff') : isFinite(+(k.v as number)) ? +(k.v as number) : 0,
             ease: p.discrete ? 'hold' : isEase(k.ease) ? k.ease : 'linear',
           };
           if (Array.isArray(k.bz) && k.bz.length === 4 && k.bz.every((n) => isFinite(+n))) kf.bz = k.bz.map(Number) as Bz;

@@ -1,5 +1,6 @@
 import type { Cut, Layer, LayerProps, LayerState, Pt, Pt2 } from './types';
 import { clamp, num } from './util';
+import { meshOf, warpPt, type Mesh } from './warp';
 
 export interface Bounds { x: number; y: number; w: number; h: number }
 
@@ -40,14 +41,20 @@ export function pathD(pts: Pt2[], closed: boolean, smooth: boolean) {
   return d + (closed ? ' Z' : '');
 }
 
-/** Local-space outline (centred on the layer origin) and its bounds. */
-export function geom(L: Layer): { path: Path2D; b: Bounds } {
+/** Local-space outline (centred on the layer origin) and its bounds; `warp` = a picture's warp at the moment shown. */
+export function geom(L: Layer, warp?: string): { path: Path2D; b: Bounds } {
   const P = L.props;
   switch (L.type) {
-    case 'image':
+    case 'image': {
+      const m = meshOf(P, warp ?? P.warp);
+      if (m) {
+        const poly = (P.clips.length ? cutPoly(P, P.clips[P.clips.length - 1]) : boxPoly(P)).map(([x, y]) => warpPt(m, x, y));
+        return { path: polyPath(poly), b: polyBounds(poly) };
+      }
       // a cut-out part: its outline; a whole picture is a (rounded) rectangle like a rect
       if (P.clips.length) return { path: cutPath(P, P.clips[P.clips.length - 1]), b: cutBounds(P) };
       return geom({ ...L, type: 'rect' });
+    }
     case 'rect': {
       const path = new Path2D(), r = clamp(P.radius || 0, 0, Math.min(P.w, P.h) / 2);
       rrect(path, -P.w / 2, -P.h / 2, P.w, P.h, r);
@@ -102,7 +109,7 @@ export function localToSrc(P: LayerProps, x: number, y: number): Pt2 {
 export const cutPath = (P: LayerProps, c: Cut) => new Path2D(pathD(c.p.map(([u, v]) => srcToLocal(P, u, v)), true, c.s));
 
 /** What is left of a cut picture: the box inside every outline and the visible crop. */
-function cutBounds(P: LayerProps): Bounds {
+export function cutBounds(P: LayerProps): Bounds {
   let x0 = -P.w / 2, y0 = -P.h / 2, x1 = P.w / 2, y1 = P.h / 2;
   for (const c of P.clips) {
     const q = c.p.map(([u, v]) => srcToLocal(P, u, v)), xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
@@ -112,9 +119,63 @@ function cutBounds(P: LayerProps): Bounds {
   return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w: 0, h: 0 };
 }
 
+/** An outline as a dense local polygon (smooth ones sampled along the curve), for bending with a mesh. */
+export function cutPoly(P: LayerProps, c: Cut): Pt2[] {
+  const q = c.p.map(([u, v]) => srcToLocal(P, u, v)), n = q.length, out: Pt2[] = [];
+  const step = Math.max(2, (Math.abs(P.w) + Math.abs(P.h)) / 120);
+  for (let i = 0; i < n; i++) {
+    const p0 = q[(i - 1 + n) % n], p1 = q[i], p2 = q[(i + 1) % n], p3 = q[(i + 2) % n];
+    const k = Math.max(1, Math.min(24, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / step)));
+    for (let s = 0; s < k; s++) {
+      const t = s / k;
+      if (!c.s || n < 3) out.push([p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t]);
+      else {
+        // the same Catmull-Rom curve pathD draws
+        const t2 = t * t, t3 = t2 * t;
+        out.push([0, 1].map((j) => 0.5 * (2 * p1[j] + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3)) as Pt2);
+      }
+    }
+  }
+  return out;
+}
+
+/** The picture's box as a polygon with points along its edges. */
+export function boxPoly(P: LayerProps, k = 16): Pt2[] {
+  const x0 = -P.w / 2, y0 = -P.h / 2, out: Pt2[] = [];
+  for (let i = 0; i < k; i++) out.push([x0 + (P.w * i) / k, y0]);
+  for (let i = 0; i < k; i++) out.push([-x0, y0 + (P.h * i) / k]);
+  for (let i = 0; i < k; i++) out.push([-x0 - (P.w * i) / k, -y0]);
+  for (let i = 0; i < k; i++) out.push([x0, -y0 - (P.h * i) / k]);
+  return out;
+}
+
+export function polyPath(poly: Pt2[]) {
+  const p = new Path2D();
+  poly.forEach(([x, y], i) => (i ? p.lineTo(x, y) : p.moveTo(x, y)));
+  p.closePath();
+  return p;
+}
+
+function polyBounds(poly: Pt2[]): Bounds {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of poly) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  return isFinite(x0) ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w: 0, h: 0 };
+}
+
+/** The outlines of a warped picture, bent with it (box, cut outlines, holes). */
+export function warpedOutlines(P: LayerProps, m: Mesh) {
+  const bend = (poly: Pt2[]) => polyPath(poly.map(([x, y]) => warpPt(m, x, y)));
+  return { box: bend(boxPoly(P)), clips: P.clips.map((c) => bend(cutPoly(P, c))), holes: P.holes.map((c) => bend(cutPoly(P, c))) };
+}
+
 /** Is local point (x, y) on what a picture shows: inside its box and outlines, outside its holes? */
-export function imageHit(L: Layer, x: number, y: number) {
-  const P = L.props, r = clamp(P.radius || 0, 0, Math.min(P.w, P.h) / 2), box = new Path2D();
+export function imageHit(L: Layer, x: number, y: number, warp?: string) {
+  const P = L.props, m = meshOf(P, warp ?? P.warp);
+  if (m) {
+    const o = warpedOutlines(P, m);
+    return measure.isPointInPath(o.box, x, y) && o.clips.every((p) => measure.isPointInPath(p, x, y)) && !o.holes.some((p) => measure.isPointInPath(p, x, y));
+  }
+  const r = clamp(P.radius || 0, 0, Math.min(P.w, P.h) / 2), box = new Path2D();
   rrect(box, -P.w / 2, -P.h / 2, P.w, P.h, r);
   if (!measure.isPointInPath(box, x, y)) return false;
   for (const c of P.clips) if (!measure.isPointInPath(cutPath(P, c), x, y)) return false;
