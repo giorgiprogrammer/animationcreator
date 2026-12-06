@@ -5,7 +5,8 @@ import { numAt } from '../../core/props';
 import { drawLayers, drawPlaced, drawSome } from '../../core/render';
 import { strokeOutline } from '../../core/brush';
 import { drawMotion } from './motionPath';
-import { drawBones, drawPins } from './bonesView';
+import { drawBoneDraft, drawBones, drawPins } from './bonesView';
+import { isBone } from '../../core/bones';
 import { drawMesh, meshHover } from './meshView';
 import { activeCamera, cameraView, cornersOf, placeAll } from '../../core/scene';
 import type { Layer, Pt } from '../../core/types';
@@ -242,7 +243,9 @@ function drawBrush(c: CanvasRenderingContext2D) {
 
 function drawOverlay(c: CanvasRenderingContext2D, t: number) {
   const { doc, ui } = ed, L0 = ed.primary();
-  if (ui.tool === 'bone') drawBones(c, t);
+  // the skeleton: with the bones tool, or when a drawn bone is selected (it has no picture of its own)
+  if (ui.tool === 'bone' || ed.selLayers().some(isBone)) drawBones(c, t);
+  if (ui.tool === 'bone' && ui.bones.mode === 'draw') drawBoneDraft(c);
   drawPins(c, t);
   // motion path of the primary layer (editable when it is the only one selected)
   if (L0 && ed.shown(L0)) drawMotion(c, L0, ui.tool === 'select' && ui.sel.length === 1 && !ed.isLocked(L0));

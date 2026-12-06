@@ -155,7 +155,13 @@ export function boundsOf(doc: Doc, L: Layer, t: number, ov?: SwapOverride): Boun
   if (L.type === 'symbol') return instanceBounds(L, t);
   if (L.type === 'image') return geom(L, effWarp(doc, L, t)).b;
   if (L.type !== 'group') return geom(L).b;
-  return contentBounds(doc, L.id, t, ov, shownChild(doc, L, t, ov));
+  const b = contentBounds(doc, L.id, t, ov, shownChild(doc, L, t, ov)), P = L.props;
+  if (!P.boneX && !P.boneY) return b;
+  // a drawn bone: its line (and what it holds)
+  const pad = 4, xs = [P.ax, P.boneX], ys = [P.ay, P.boneY];
+  if (b.w || b.h) xs.push(b.x, b.x + b.w), ys.push(b.y, b.y + b.h);
+  const x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad;
+  return { x: x0, y: y0, w: Math.max(...xs) + pad - x0, h: Math.max(...ys) + pad - y0 };
 }
 
 /** What an instance whose symbol is missing (or nested too deep) takes up. */

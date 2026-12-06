@@ -15,7 +15,7 @@ import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, scaleOf, type M
 import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, layerMat, lockedIn, orderLayers, parentMat, placeAll, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
 import { setSymbolSource, usedBy } from '../core/symbolLib';
 import { breakInstance } from '../core/symbols';
-import { bonesOf, ikChain, solveIK, tipLocal, tipWorld } from '../core/bones';
+import { bonesOf, ikChain, isBone, jointPt, solveIK, tipLocal, tipWorld } from '../core/bones';
 import { fmtWarp, meshRect, parseWarp } from '../core/warp';
 import { animProps, EFFECT_KEYS, hasAnim, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
 import type { Cut, SkinBone, AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
@@ -86,7 +86,9 @@ export interface UIState {
   drawTarget: string | null;
   onion: OnionOpts;
   /** bones tool: how many joints a drag may turn (99 = all the way up) */
-  bones: { chain: number };
+  bones: { chain: number; mode: 'pose' | 'draw' };
+  /** bones being drawn: the points clicked (artboard), the bone the chain grows from, the picture to bind */
+  boneDraw: { pts: Pt2[]; parent: string | null; pic: string | null } | null;
   /** bones tool: the joints the next drag would turn (highlighted) */
   ikHover: string[] | null;
   toast: { msg: string; id: number } | null;
@@ -161,7 +163,7 @@ class Editor {
       pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
       brush: { size: 6, color: '#ffffff', pressure: true, erase: false, steady: 0.45, hold: 2 }, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
-      bones: { chain: 2 }, ikHover: null,
+      bones: { chain: 2, mode: 'pose' }, boneDraw: null, ikHover: null,
     };
   }
 
@@ -1214,6 +1216,10 @@ class Editor {
     if (this.isLocked(L)) return;
     this.act(() => { L.props.skin = id ? L.props.skin.filter((b) => b.id !== id) : []; });
   };
+  setSkinReach = (L: Layer, v: number) => {
+    if (this.isLocked(L)) return;
+    this.act(() => { L.props.skinReach = v; });
+  };
   setSkinBlend = (L: Layer, v: number) => {
     if (this.isLocked(L)) return;
     this.act(() => { L.props.skinBlend = v; });
@@ -1419,6 +1425,101 @@ class Editor {
 
   /* ---------- bones ---------- */
   setBoneChain = (n: number) => { this.ui.bones.chain = n; this.changed(); };
+
+  /* ---------- drawing bones ---------- */
+  /** Pose: drag bones to bend; Draw: click joint after joint to draw new bones. */
+  setBoneMode = (m: 'pose' | 'draw') => {
+    if (this.ui.boneDraw && m === 'pose') this.finishBones();
+    this.ui.bones.mode = m;
+    if (this.ui.tool !== 'bone') this.setTool('bone');
+    this.changed();
+    if (m === 'draw')
+      this.toast('Draw bones: click the shoulder, the elbow, the wrist… · double-click or Enter ends · start on a joint to branch from it');
+  };
+  /** Joints of drawn bones a click snaps to (their pivot and far end, on the artboard). */
+  boneSnaps = () => {
+    const t = this.curT(), out: { p: Pt2; L: Layer; end: 'base' | 'tip' }[] = [];
+    for (const L of this.doc.layers) {
+      if (!isBone(L) || !this.shown(L)) continue;
+      out.push({ p: jointPt(this.doc, L, t), L, end: 'base' }, { p: tipWorld(this.doc, L, t), L, end: 'tip' });
+    }
+    return out;
+  };
+  /** Bones tool, Draw: a click adds a joint (snapping to the joints of drawn bones within a few screen pixels). */
+  boneDrawClick = (w: Pt) => {
+    const snap = this.boneSnaps().map((s) => ({ ...s, d: Math.hypot(s.p[0] - w.x, s.p[1] - w.y) * this.ui.zoom })).filter((s) => s.d < 10).sort((a, b) => a.d - b.d)[0];
+    const p: Pt2 = snap ? [snap.p[0], snap.p[1]] : [num(w.x, 1), num(w.y, 1)];
+    const D = this.ui.boneDraw;
+    if (!D) {
+      const P = this.primary();
+      // on the far end of a bone: the chain grows from it; on its pivot: a branch beside it
+      const parent = snap ? (snap.end === 'tip' ? snap.L.id : snap.L.parent ?? null) : null;
+      this.ui.boneDraw = { pts: [p], parent, pic: P && P.type === 'image' ? P.id : null };
+    } else {
+      const last = D.pts[D.pts.length - 1];
+      if (Math.hypot(last[0] - p[0], last[1] - p[1]) * this.ui.zoom < 4) return this.finishBones();
+      D.pts.push(p);
+    }
+    this.redraw();
+  };
+  undoBonePoint = () => {
+    const D = this.ui.boneDraw;
+    if (!D) return;
+    D.pts.pop();
+    if (!D.pts.length) this.ui.boneDraw = null;
+    this.redraw();
+  };
+  /**
+   * Make the bones drawn: a chain of groups, each turning at its joint and reaching to the next, the first one
+   * hung from the bone it started on. The picture under them (or the one selected) is bound to them.
+   */
+  finishBones = () => {
+    const D = this.ui.boneDraw;
+    this.ui.boneDraw = null;
+    this.redraw();
+    if (!D || D.pts.length < 2) return;
+    const t = this.curT(), made: Layer[] = [];
+    let parent = D.parent && this.byId(D.parent) ? D.parent : null;
+    let n = 1;
+    while (this.doc.layers.some((l) => l.name === `Bone ${n}`)) n++;
+    this.act(() => {
+      for (let i = 0; i + 1 < D.pts.length; i++) {
+        const PL = parent ? this.byId(parent)! : null, PM = PL ? worldMat(this.doc, PL, t) : ID, Pi = inv(PM) ?? ID;
+        const a = apply(Pi, ...D.pts[i]), b = apply(Pi, ...D.pts[i + 1]);
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.5) continue;
+        const B = mkLayer('group', { x: num(a[0], 2), y: num(a[1], 2), ax: 0, ay: 0, boneX: num(b[0] - a[0], 2), boneY: num(b[1] - a[1], 2) }, `Bone ${n++}`);
+        B.parent = parent ?? undefined;
+        this.doc.layers.unshift(B);
+        this.ui.expanded.add(B.id);
+        made.push(B);
+        parent = B.id;
+      }
+      this.doc.layers = orderLayers(this.doc.layers);
+    });
+    if (!made.length) return;
+    this.ui.bones.mode = 'pose';
+    // the picture to bind: the one selected when drawing began, else the top one most joints lie on
+    let pic = D.pic ? this.byId(D.pic) ?? null : null;
+    if (!pic) {
+      const mids = D.pts.slice(1).map((q, i): Pt => ({ x: (q[0] + D.pts[i][0]) / 2, y: (q[1] + D.pts[i][1]) / 2 }));
+      const count = new Map<Layer, number>();
+      for (const m of [...mids, ...D.pts.map((q): Pt => ({ x: q[0], y: q[1] }))]) {
+        const L = this.pictureAt(m);
+        if (L) count.set(L, (count.get(L) ?? 0) + 1);
+      }
+      pic = [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    }
+    this.setSel([made[made.length - 1].id]);
+    if (pic) {
+      this.bindSkin(pic);
+      this.setSel([made[made.length - 1].id]);
+      if (pic.props.skin.length) {
+        this.toast(`${made.length} bone${made.length > 1 ? 's' : ''} drawn and ${pic.name} bound to them · drag a bone to bend it (Pose) · the picture's Mesh › Bones has the settings`);
+        return;
+      }
+    }
+    this.toast(`${made.length} bone${made.length > 1 ? 's' : ''} drawn · to bend a picture with them: select it, then Mesh › Bones › Bind to bones`);
+  };
   /** Write the rotations an IK solve found (keys where rotation is animated or auto-key is on). */
   setRotations = (over: ReadonlyMap<string, number>) => {
     const t = this.curT();
@@ -2289,6 +2390,7 @@ class Editor {
   /* ---------- tools, pen ---------- */
   setTool = (t: Tool) => {
     if (this.ui.tool === 'pen' && t !== 'pen' && this.ui.pen) this.finishPen(false);
+    if (t !== 'bone' && this.ui.boneDraw) this.finishBones();
     if (t !== 'select') this.ui.editPath = this.ui.editPt = this.ui.crop = this.ui.editMesh = null;
     this.ui.tool = t;
     this.changed();

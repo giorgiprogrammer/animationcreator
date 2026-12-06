@@ -346,6 +346,7 @@ function WarpBox({ L }: { L: Layer }) {
 }
 
 const BLENDS: [string, string][] = [['2', 'Wide'], ['4', 'Normal'], ['8', 'Tight']];
+const REACHES: [string, string][] = [['0.4', 'Near the bones'], ['0.75', 'Normal'], ['1.5', 'Far'], ['10', 'Whole picture']];
 
 /** The mesh bound to bones: the picture bends where the parts next to it turn (an elbow, a knee). */
 function SkinBox({ L }: { L: Layer }) {
@@ -375,13 +376,16 @@ function SkinBox({ L }: { L: Layer }) {
           <SelectField label="Blend" value={String(P.skinBlend)} disabled={dis}
             options={BLENDS.some(([v]) => +v === P.skinBlend) ? BLENDS : [...BLENDS, [String(P.skinBlend), String(P.skinBlend)]]}
             onChange={(v) => ed.setSkinBlend(L, +v)} />
+          <SelectField label="Reach" value={String(P.skinReach)} disabled={dis}
+            options={REACHES.some(([v]) => +v === P.skinReach) ? REACHES : [...REACHES, [String(P.skinReach), String(P.skinReach)]]}
+            onChange={(v) => ed.setSkinReach(L, +v)} />
           <div className="btnrow">
             <button type="button" className="btn" disabled={dis} onClick={() => ed.bindSkin(L)} title="Bind again: the pose at the playhead becomes the rest pose, where the picture is unbent">Rebind here</button>
             <button type="button" className="btn" disabled={dis} onClick={() => ed.unbindSkin(L)}><Unlink size={14} /> Unbind</button>
           </div>
           <p className="note">
             The picture bends with {turning.length ? turning.map(([, p]) => p.name).join(', ') : 'no bone any more'}.
-            Blend: how far the bend spreads from each joint (Wide is softer).
+            Blend: how far the bend spreads from each joint (Wide is softer). Reach: how far from the bones the picture follows them; farther it stays put.
           </p>
         </>
       )}

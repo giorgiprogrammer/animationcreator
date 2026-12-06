@@ -54,6 +54,7 @@ export function useKeyboard() {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         if (ed.ui.pen) return ed.undoPenPoint();
+        if (ed.ui.boneDraw) return ed.undoBonePoint();
         if (ed.editPathLayer()) return ed.deletePathPoint();
         if (ed.ui.clip) ed.deleteClip(); else if (ed.ui.selKeys.size) ed.deleteSelectedKeys(); else ed.deleteLayers();
         return;
@@ -61,6 +62,7 @@ export function useKeyboard() {
       if (e.key === 'Escape') {
         if (ed.meshLayer()) ed.exitMeshEdit();
         else if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); }
+        else if (ed.ui.boneDraw) ed.finishBones();
         else if (ed.cropLayer()) ed.exitCrop();
         else if (ed.editPathLayer()) ed.exitPathEdit();
         else if (ed.ui.tool !== 'select') ed.setTool('select');
@@ -71,6 +73,7 @@ export function useKeyboard() {
       }
       if (e.key === 'Enter') {
         if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); return; }
+        if (ed.ui.boneDraw) return ed.finishBones();
         if (ed.cropLayer()) return ed.exitCrop();
         if (ed.editPathLayer()) return ed.exitPathEdit();
         const P = ed.primary();

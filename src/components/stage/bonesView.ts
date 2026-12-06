@@ -60,6 +60,44 @@ export function drawPins(c: CanvasRenderingContext2D, t: number) {
   for (const L of doc.layers) if (L.props.pin && L.parent && ed.shown(L)) pinMark(c, scr(tipWorld(doc, L, t)));
 }
 
+/** Bones being drawn (bones tool, Draw): the chain so far, the next bone to the pointer, joints to start from. */
+export function drawBoneDraft(c: CanvasRenderingContext2D) {
+  const D = ed.ui.boneDraw, m = ed.ui.mouse;
+  c.save();
+  for (const s of ed.boneSnaps()) {
+    const p = scr(s.p);
+    c.beginPath();
+    c.arc(p.x, p.y, 6, 0, Math.PI * 2);
+    c.strokeStyle = 'rgba(91,140,255,.8)';
+    c.lineWidth = 1.5;
+    c.stroke();
+  }
+  if (D) {
+    const pts = D.pts.map(scr);
+    for (let i = 0; i + 1 < pts.length; i++) bone(c, pts[i], pts[i + 1], true);
+    if (m) {
+      c.setLineDash([5, 4]);
+      c.strokeStyle = '#9fbcff';
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.moveTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+      c.lineTo(m.x, m.y);
+      c.stroke();
+      c.setLineDash([]);
+    }
+    for (const p of pts) {
+      c.beginPath();
+      c.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+      c.fillStyle = '#5b8cff';
+      c.strokeStyle = '#fff';
+      c.lineWidth = 2;
+      c.fill();
+      c.stroke();
+    }
+  }
+  c.restore();
+}
+
 /** The skeleton (bones tool): bones, joints, and the joints the next drag turns highlighted. */
 export function drawBones(c: CanvasRenderingContext2D, t: number) {
   const doc = ed.doc, hot = new Set(ed.ui.ikHover ?? []);

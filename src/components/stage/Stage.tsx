@@ -189,7 +189,7 @@ function handleAt(sx: number, sy: number): { k: 'scale'; i: number } | { k: 'rot
   return Math.hypot(pv.x - sx, pv.y - sy) < 8 ? { k: 'pivot' } : null;
 }
 
-const baseCursor = () => (space.held || ed.ui.tool === 'hand' ? 'grab' : ed.ui.tool === 'select' || ed.ui.tool === 'bone' ? 'default' : 'crosshair');
+const baseCursor = () => (space.held || ed.ui.tool === 'hand' ? 'grab' : ed.ui.tool === 'select' || (ed.ui.tool === 'bone' && ed.ui.bones.mode === 'pose') ? 'default' : 'crosshair');
 
 /**
  * Bones tool: what a drag at (s, w) takes hold of. A bone or a part turns the joints above it (IK);
@@ -362,6 +362,7 @@ export function Stage() {
         ed.dragging = true;
         return;
       }
+      if (tool === 'bone' && ed.ui.bones.mode === 'draw') return ed.boneDrawClick(w);
       if (tool === 'bone') {
         const pk = ikPick(s, w);
         if (!pk) { ed.ui.selKeys.clear(); ed.setSel([]); return; }
@@ -478,7 +479,7 @@ export function Stage() {
       const s = spos(e), w = ed.toWorld(s.x, s.y);
       ed.ui.mouse = s;
       updHud();
-      if (ed.ui.rulers || ed.ui.pen || ed.ui.tool === 'brush') ed.redraw();
+      if (ed.ui.rulers || ed.ui.pen || ed.ui.boneDraw || ed.ui.tool === 'brush') ed.redraw();
       if (!drag) {
         let cur = baseCursor();
         const ML = ed.meshLayer();
@@ -733,6 +734,7 @@ export function Stage() {
         if (P.pts.length >= 2) { ed.finishPen(false); ed.setTool('select'); }
         return;
       }
+      if (ed.ui.tool === 'bone' && ed.ui.boneDraw) return ed.finishBones();
       if (ed.ui.tool !== 'select' || e.shiftKey || ed.inCamView()) return;
       if (ed.cropLayer()) return ed.exitCrop();
       const EL = ed.editPathLayer();

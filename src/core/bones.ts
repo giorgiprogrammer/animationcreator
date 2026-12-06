@@ -10,6 +10,9 @@ import type { Doc, Layer, Pt2 } from './types';
  * body above it moves.
  */
 
+/** A group drawn as a bone (bones tool, Draw): it turns around its pivot and reaches to (boneX, boneY). */
+export const isBone = (L: Layer) => L.type === 'group' && (L.props.boneX !== 0 || L.props.boneY !== 0);
+
 /** A part's pivot point, in its parent's space. */
 const pivotIn = (L: Layer, t: number): Pt2 => [numAt(L, 'x', t), numAt(L, 'y', t)];
 
@@ -29,6 +32,7 @@ function offCentre(doc: Doc, L: Layer, t: number) {
  * to one end, and not at the same spot as its group's pivot (an upper arm hung at the shoulder turns with the arm).
  */
 export function isJoint(doc: Doc, L: Layer, t: number): boolean {
+  if (isBone(L)) return true;
   if (!L.parent || L.type === 'camera') return false;
   if (L.type !== 'group' && !offCentre(doc, L, t)) return false;
   const P = doc.layers.find((l) => l.id === L.parent);
@@ -40,6 +44,7 @@ export function isJoint(doc: Doc, L: Layer, t: number): boolean {
 /** The far end of a part, in its own space: the other end of a limb, or for a group the farthest end of its contents. */
 export function tipLocal(doc: Doc, L: Layer, t: number, depth = 0): Pt2 {
   const a: Pt2 = [L.props.ax, L.props.ay];
+  if (isBone(L)) return [L.props.boneX, L.props.boneY];
   if (L.type !== 'group') {
     if (!offCentre(doc, L, t)) return a;
     const c = centre(doc, L, t);
@@ -92,7 +97,7 @@ export function bonesOf(doc: Doc, t: number): Bone[] {
     if (A) out.push({ owner: A, a: jointPt(doc, A, t), b });
     if (!hasKids.has(J.id)) {
       const tip = apply(matWith(doc, J, t), ...tipLocal(doc, J, t));
-      if (Math.hypot(tip[0] - b[0], tip[1] - b[1]) > 20) out.push({ owner: J, a: b, b: tip });
+      if (Math.hypot(tip[0] - b[0], tip[1] - b[1]) > (isBone(J) ? 1 : 20)) out.push({ owner: J, a: b, b: tip });
     }
   }
   return out;
@@ -105,7 +110,7 @@ export function bonesOf(doc: Doc, t: number): Bone[] {
 export function ikChain(doc: Doc, L: Layer, t: number, max: number, within?: (J: Layer) => boolean): Layer[] {
   const out: Layer[] = [];
   for (const J of [L, ...ancestors(doc, L)]) {
-    if (out.length >= max || !J.parent || J.locked) break;
+    if (out.length >= max || (!J.parent && !isBone(J)) || J.locked) break;
     if (within && !within(J)) break;
     if (isJoint(doc, J, t)) out.push(J);
   }

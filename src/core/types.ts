@@ -101,6 +101,11 @@ export interface LayerProps {
   /** pictures: bones the mesh follows, and how sharply each point picks its nearest bone (2 wide … 8 tight) */
   skin: SkinBone[];
   skinBlend: number;
+  /** pictures: how far from its bones the picture follows them, in lengths of its longest bone (farther stays put) */
+  skinReach: number;
+  /** groups drawn as bones: the bone's far end in the group's own space (0, 0 = not a drawn bone); it starts at the pivot */
+  boneX: number;
+  boneY: number;
   /** effects (any layer), animatable */
   blur: number;
   brightness: number;

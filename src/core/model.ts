@@ -62,7 +62,7 @@ export function baseProps(type: LayerType): LayerProps {
     pts: [], closed: false, smooth: false,
     asset: '', flipX: false, flipY: false, swapMode: false, swap: '', cropX: 0, cropY: 0, cropW: 1, cropH: 1,
     blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0, shake: 0, shakeSpeed: 8, orient: false,
-    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90, clips: [], holes: [], meshC: 0, meshR: 0, warp: '', skin: [], skinBlend: 4,
+    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1, pin: false, limit: false, rmin: -90, rmax: 90, clips: [], holes: [], meshC: 0, meshR: 0, warp: '', skin: [], skinBlend: 4, skinReach: 0.75, boneX: 0, boneY: 0,
   };
   if (type === 'rect') b.radius = 12;
   if (type === 'star') b.fill = '#f2c14e';
@@ -219,6 +219,8 @@ export function normalize(input: unknown): Doc {
     props.meshC = Math.round(clamp(props.meshC, 0, 16));
     props.meshR = Math.round(clamp(props.meshR, 0, 16));
     props.skinBlend = clamp(props.skinBlend, 1, 12);
+    props.skinReach = clamp(props.skinReach, 0.1, 10);
+    if (type !== 'group') props.boneX = props.boneY = 0;
     const lid = fresh(raw.id);
     if (raw.id && !idMap.has(String(raw.id))) idMap.set(String(raw.id), lid);
     const L: Layer = {

@@ -20,23 +20,29 @@ const segDist = (p: Pt2, a: Pt2, b: Pt2) => {
 
 const wcache = new WeakMap<SkinBone[], { key: string; w: Float64Array }>();
 
-/** Weights of each bone at every mesh point (n points × bones, rows sum to 1). */
+/**
+ * Weights of each bone at every mesh point, and last a weight for staying still (points farther from
+ * every bone than the reach stay put): n points × (bones + 1), rows sum to 1.
+ */
 export function skinWeights(P: LayerProps): Float64Array {
-  const c = P.meshC | 0, r = P.meshR | 0, R = meshRect(P), B = P.skin, nb = B.length;
-  const key = `${c},${r},${R.x},${R.y},${R.w},${R.h},${P.skinBlend}`;
+  const c = P.meshC | 0, r = P.meshR | 0, R = meshRect(P), B = P.skin, nb = B.length, k = nb + 1;
+  const key = `${c},${r},${R.x},${R.y},${R.w},${R.h},${P.skinBlend},${P.skinReach}`;
   const hit = wcache.get(B);
   if (hit && hit.key === key) return hit.w;
-  const n = (c + 1) * (r + 1), w = new Float64Array(n * nb);
+  const n = (c + 1) * (r + 1), w = new Float64Array(n * k);
   const e = 0.03 * Math.max(Math.abs(R.w), Math.abs(R.h), 1), pw = Math.max(1, P.skinBlend);
+  const longest = Math.max(1, ...B.map((b) => Math.hypot(b.b[0] - b.a[0], b.b[1] - b.a[1])));
+  const still = Math.pow(longest * P.skinReach + e, -pw);
   for (let i = 0; i < n; i++) {
     const p: Pt2 = [R.x + ((i % (c + 1)) / c) * R.w, R.y + (Math.floor(i / (c + 1)) / r) * R.h];
-    let s = 0;
+    let s = still;
     for (let j = 0; j < nb; j++) {
       const v = Math.pow(segDist(p, B[j].a, B[j].b) + e, -pw);
-      w[i * nb + j] = v;
+      w[i * k + j] = v;
       s += v;
     }
-    for (let j = 0; j < nb; j++) w[i * nb + j] = s > 0 ? w[i * nb + j] / s : 1 / nb;
+    w[i * k + nb] = still;
+    for (let j = 0; j < k; j++) w[i * k + j] /= s;
   }
   wcache.set(B, { key, w });
   return w;
@@ -68,14 +74,14 @@ export function skinWarp(doc: Doc, L: Layer, warp: string, matOf: (X: Layer) => 
   if (!P.skin.length || c < 1 || r < 1) return warp;
   const D = boneMoves(doc, L, matOf);
   if (!D || D.every((d) => !d)) return warp;
-  const n = (c + 1) * (r + 1), R = meshRect(P), nb = D.length, W = skinWeights(P);
+  const n = (c + 1) * (r + 1), R = meshRect(P), nb = D.length, k = nb + 1, W = skinWeights(P);
   const d0 = parseWarp(warp), own = d0 && d0.length === 2 * n ? d0 : null, out = new Float64Array(2 * n);
   for (let i = 0; i < n; i++) {
     const rx = R.x + ((i % (c + 1)) / c) * R.w, ry = R.y + (Math.floor(i / (c + 1)) / r) * R.h;
     const qx = rx + (own ? own[2 * i] * R.w : 0), qy = ry + (own ? own[2 * i + 1] * R.h : 0);
-    let x = 0, y = 0;
+    let x = W[i * k + nb] * qx, y = W[i * k + nb] * qy;
     for (let j = 0; j < nb; j++) {
-      const wt = W[i * nb + j], M = D[j];
+      const wt = W[i * k + j], M = D[j];
       if (!wt) continue;
       if (M) {
         const p = apply(M, qx, qy);
@@ -106,9 +112,9 @@ export function skinLinear(doc: Doc, L: Layer, t: number, i: number): [number, n
   if (L.type !== 'image' || !L.props.skin.length || L.props.meshC < 1) return null;
   const D = boneMoves(doc, L, (X) => worldMat(doc, X, t));
   if (!D || D.every((d) => !d)) return null;
-  const W = skinWeights(L.props), nb = D.length, m = [0, 0, 0, 0];
+  const W = skinWeights(L.props), nb = D.length, m = [W[i * (nb + 1) + nb], 0, 0, W[i * (nb + 1) + nb]];
   for (let j = 0; j < nb; j++) {
-    const wt = W[i * nb + j], M = D[j] ?? [1, 0, 0, 1, 0, 0];
+    const wt = W[i * (nb + 1) + j], M = D[j] ?? [1, 0, 0, 1, 0, 0];
     for (let k = 0; k < 4; k++) m[k] += wt * M[k];
   }
   return m as [number, number, number, number];
