@@ -1,4 +1,5 @@
-import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, PALETTE } from '../core/model';
+import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, normalizeProject, PALETTE, projectOf, syncScenes, TRANSITIONS } from '../core/model';
+import { transOf } from '../core/program';
 import { onAssetChange, getAsset } from '../core/assets';
 import { characterDoc } from '../core/demoCharacter';
 import { audioSig, audioTime, bufferFor, playAudio, scrubAudio, setMuted, sourceDur, stopAudio, unlockAudio } from '../core/audio';
@@ -7,7 +8,7 @@ import { cropOf, pictureRect, type Bounds } from '../core/geometry';
 import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, type Mat } from '../core/mat';
 import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, lockedIn, orderLayers, parentMat, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
 import { animProps, EFFECT_KEYS, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
-import type { AnimKey, Asset, AudioClip, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
+import type { AnimKey, Asset, AudioClip, Bz, Project, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
@@ -50,16 +51,26 @@ export interface UIState {
   showLayers: boolean;
   showInsp: boolean;
   exportTab: ExportTab | null;
+  /** the movie player (all scenes) is open */
+  movie: boolean;
   toast: { msg: string; id: number } | null;
 }
 
 const STORE_KEY = 'motion-studio.doc.v1';
+const PROJECT_KEY = 'motion-studio.project.v1';
 export const RULER = 20;
 
-function loadSaved(): Doc | null {
+/** The autosaved movie (or a scene saved by an older version). */
+function loadSaved(): { p: Project; s: number } | null {
   try {
-    const s = localStorage.getItem(STORE_KEY);
-    return s ? normalize(JSON.parse(s)) : null;
+    const s = localStorage.getItem(PROJECT_KEY);
+    if (s) {
+      const o = JSON.parse(s) as { p: unknown; s: number };
+      const p = normalizeProject(o.p);
+      return { p, s: clamp(Math.round(+o.s || 0), 0, p.scenes.length - 1) };
+    }
+    const old = localStorage.getItem(STORE_KEY);
+    return old ? { p: projectOf(normalize(JSON.parse(old))), s: 0 } : null;
   } catch {
     return null;
   }
@@ -70,7 +81,13 @@ function loadSaved(): Doc | null {
  * React components subscribe through hooks (see hooks.ts); the canvas redraws when `viewVersion` changes.
  */
 class Editor {
-  doc: Doc;
+  /** the movie: every scene */
+  project: Project;
+  /** index of the scene being edited */
+  scene = 0;
+  /** the scene being edited */
+  get doc(): Doc { return this.project.scenes[this.scene]; }
+  set doc(d: Doc) { this.project.scenes[this.scene] = d; }
   ui: UIState;
   view = { w: 0, h: 0, dpr: 1, fitted: false };
   /** bumps (batched) on any document/UI change */
@@ -91,7 +108,9 @@ class Editor {
   private lastFrame = -1;
 
   constructor() {
-    this.doc = loadSaved() ?? demoDoc();
+    const saved = loadSaved();
+    this.project = saved?.p ?? projectOf(demoDoc());
+    this.scene = saved?.s ?? 0;
     onAssetChange(() => this.changed());
     const first = this.doc.layers.find((l) => l.name === 'Ball') ?? this.doc.layers[0];
     let reduce = false;
@@ -100,7 +119,7 @@ class Editor {
     this.ui = {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
-      pen: null, editPath: null, editPt: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, toast: null,
+      pen: null, editPath: null, editPt: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
     };
   }
 
@@ -124,7 +143,7 @@ class Editor {
   }
 
   /* ---------- history ---------- */
-  private snap() { return JSON.stringify(this.doc); }
+  private snap() { return JSON.stringify({ p: this.project, s: this.scene }); }
   begin = () => { if (this.pending === null) this.pending = this.snap(); };
   end = () => {
     if (this.pending === null) return;
@@ -158,7 +177,11 @@ class Editor {
     this.restore(f);
   };
   private restore(json: string) {
-    this.doc = JSON.parse(json) as Doc;
+    const o = JSON.parse(json) as { p: Project; s: number }, moved = o.s !== this.scene;
+    this.project = o.p;
+    this.scene = clamp(o.s, 0, o.p.scenes.length - 1);
+    // undo can step back into another scene: show it
+    if (moved) this.resetSceneUI();
     this.pruneSel();
     this.ui.time = Math.min(this.ui.time, this.doc.duration);
     this.timeChanged();
@@ -168,7 +191,7 @@ class Editor {
   private autosave() {
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
-      try { localStorage.setItem(STORE_KEY, JSON.stringify(this.doc)); } catch { /* storage full or blocked */ }
+      try { localStorage.setItem(PROJECT_KEY, JSON.stringify({ p: this.project, s: this.scene })); } catch { /* storage full or blocked */ }
     }, 400);
   }
 
@@ -489,9 +512,10 @@ class Editor {
     else if (key === 'loop') d.loop = !!v;
     else if (key === 'name') d.name = String(v).slice(0, 80);
     else if (key === 'background' && isHex(v)) d.background = v;
-    // a camera frame always has the artboard's shape
-    if (key === 'width' || key === 'height') {
-      for (const L of d.layers) if (L.type === 'camera') { L.props.w = d.width; L.props.h = d.height; }
+    // every scene has the same size and frame rate (and a camera frame the artboard's shape)
+    if (key === 'width' || key === 'height' || key === 'fps') {
+      for (const s of this.project.scenes) { s.width = d.width; s.height = d.height; s.fps = d.fps; }
+      syncScenes(this.project);
     }
     this.changed();
     this.checkFrame(true);
@@ -1031,21 +1055,127 @@ class Editor {
     });
   };
 
-  /* ---------- whole document ---------- */
-  replaceDoc = (d: Doc, msg: string) => {
-    this.act(() => { this.doc = d; });
+  /* ---------- scenes ---------- */
+  /** Selection and editing state start fresh in the scene now shown. */
+  private resetSceneUI() {
     this.ui.sel = [];
     this.ui.clip = null;
     this.ui.selKeys.clear();
     this.ui.editPath = this.ui.editPt = this.ui.crop = null;
-    this.ui.expanded = new Set(d.layers.map((l) => l.id));
+    this.ui.hover = null;
+    this.ui.expanded = new Set(this.doc.layers.map((l) => l.id));
+    this.ui.time = Math.min(this.ui.time, this.doc.duration);
+  }
+  private showScene(i: number) {
+    this.scene = clamp(i, 0, this.project.scenes.length - 1);
+    this.resetSceneUI();
+    this.ui.time = 0;
+    this.checkFrame(true);
+    this.changed();
+    this.autosave();
+  }
+  switchScene =(i: number) => {
+    if (i === this.scene || !this.project.scenes[i]) return;
+    this.pauseIfPlaying();
+    this.end();
+    this.showScene(i);
+  };
+  private sceneName(base: string) {
+    const names = new Set(this.project.scenes.map((d) => d.name));
+    if (!names.has(base)) return base;
+    let n = 2;
+    while (names.has(`${base} ${n}`)) n++;
+    return `${base} ${n}`;
+  }
+  /** A new empty scene after the current one (same size, frame rate and background). */
+  addScene = () => {
+    this.pauseIfPlaying();
+    const d0 = this.doc, d = blankDoc();
+    Object.assign(d, { width: d0.width, height: d0.height, fps: d0.fps, background: d0.background, name: this.sceneName(`Scene ${this.project.scenes.length + 1}`) });
+    this.act(() => {
+      this.project.scenes.splice(this.scene + 1, 0, d);
+      this.scene++;
+    });
+    this.showScene(this.scene);
+    this.toast(`Added ${d.name} · the scene strip above the timeline switches scenes · ▶ Movie plays them all`);
+  };
+  duplicateScene = () => {
+    this.pauseIfPlaying();
+    const d = JSON.parse(JSON.stringify(this.doc)) as Doc;
+    d.name = this.sceneName(this.doc.name + ' copy');
+    this.act(() => {
+      this.project.scenes.splice(this.scene + 1, 0, d);
+      this.scene++;
+    });
+    this.showScene(this.scene);
+    this.toast(`Duplicated as ${d.name}`);
+  };
+  deleteScene = (i = this.scene) => {
+    const d = this.project.scenes[i];
+    if (!d) return;
+    if (this.project.scenes.length < 2) return this.toast('A movie needs at least one scene');
+    this.pauseIfPlaying();
+    this.act(() => {
+      this.project.scenes.splice(i, 1);
+      if (i < this.scene || this.scene >= this.project.scenes.length) this.scene = Math.max(0, this.scene - 1);
+    });
+    this.showScene(this.scene);
+    this.toast(`Deleted ${d.name} · Ctrl+Z to undo`);
+  };
+  /** Reorder: scene `from` goes to position `to`. */
+  moveScene = (from: number, to: number) => {
+    const ss = this.project.scenes;
+    if (from === to || !ss[from] || to < 0 || to >= ss.length) return;
+    const cur = this.doc;
+    this.act(() => {
+      const [d] = ss.splice(from, 1);
+      ss.splice(to, 0, d);
+      this.scene = ss.indexOf(cur);
+    });
+    this.changed();
+  };
+  renameScene = (i: number, name: string) => {
+    const d = this.project.scenes[i], n = name.trim().slice(0, 80);
+    if (!d || !n || n === d.name) return;
+    this.act(() => { d.name = n; });
+  };
+  /** The transition into scene `i` (call inside act or begin/end). */
+  setTransition = (i: number, patch: Partial<Transition>) => {
+    const d = this.project.scenes[i];
+    if (!d) return;
+    const t = { ...transOf(d), ...patch };
+    d.transition = { type: TRANSITIONS.includes(t.type) ? t.type : 'cut', dur: clamp(num(t.dur, 3), 0.05, 5) };
+    this.changed();
+  };
+  cycleTransition = (i: number) => {
+    const d = this.project.scenes[i];
+    if (!d) return;
+    const next = TRANSITIONS[(TRANSITIONS.indexOf(transOf(d).type) + 1) % TRANSITIONS.length];
+    this.act(() => this.setTransition(i, { type: next }));
+  };
+  setProjectName = (name: string) => {
+    this.project.name = String(name).slice(0, 80);
+    this.changed();
+    this.autosave();
+  };
+
+  /* ---------- whole document ---------- */
+  /** Replace the whole movie (undoable). */
+  replaceProject = (p: Project, msg: string) => {
+    this.pauseIfPlaying();
+    this.act(() => {
+      this.project = p;
+      this.scene = 0;
+    });
+    this.resetSceneUI();
     this.ui.time = 0;
     this.fit();
     this.checkFrame(true);
     this.changed();
     this.toast(msg);
   };
-  newScene = () => this.replaceDoc(blankDoc(), 'New blank scene · Ctrl+Z brings the old one back');
+  replaceDoc = (d: Doc, msg: string) => this.replaceProject(projectOf(d), msg);
+  newScene = () => this.replaceDoc(blankDoc(), 'New blank movie · Ctrl+Z brings the old one back');
   loadDemo = () => this.replaceDoc(demoDoc(), 'Demo scene loaded');
   loadCharacterDemo = () => this.replaceDoc(characterDoc(), 'Character demo: double-click the character to step into its groups');
 
@@ -1169,6 +1299,8 @@ class Editor {
   toast = (msg: string) => { this.ui.toast = { msg, id: ++this.toastSeq }; this.changed(); };
   openExport = (tab: ExportTab = 'json') => { this.ui.exportTab = tab; this.changed(); };
   closeExport = () => { this.ui.exportTab = null; this.changed(); };
+  openMovie = () => { this.pauseIfPlaying(); this.end(); this.ui.exportTab = null; this.ui.movie = true; this.changed(); };
+  closeMovie = () => { this.ui.movie = false; this.changed(); };
 }
 
 export const ed = new Editor();

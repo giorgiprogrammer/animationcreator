@@ -1,26 +1,25 @@
-import { imagesReady } from './assets';
 import { soundsReady, soundTrack } from './audio';
-import { renderScene } from './render';
-import type { Doc } from './types';
+import type { Movie } from './program';
 
 export const canRecord = () =>
   typeof MediaRecorder !== 'undefined' && typeof HTMLCanvasElement.prototype.captureStream === 'function';
 
 /**
- * Plays the scene once in real time on `canvas` and records it with MediaRecorder,
- * with the scene's sound when it has any. Resolves with the WebM blob, or null when `signal` aborted the recording.
+ * Plays `m` (a scene or the whole movie) once in real time on `canvas` and records it with MediaRecorder,
+ * with its sound when it has any. Resolves with the WebM blob, or null when `signal` aborted the recording.
  */
-export async function recordWebM(doc: Doc, canvas: HTMLCanvasElement, onProgress: (p: number) => void, signal: AbortSignal) {
+export async function recordWebM(m: Movie, canvas: HTMLCanvasElement, onProgress: (p: number) => void, signal: AbortSignal) {
   const ctx = canvas.getContext('2d')!;
-  await imagesReady(doc);
-  await soundsReady(doc);
-  renderScene(ctx, doc, 0);
-  const sound = soundTrack(doc);
+  await m.ready();
+  await soundsReady(m.sound);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  m.render(ctx, 0);
+  const sound = soundTrack(m.sound);
   const types = sound
     ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
     : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
-  const mime = types.find((m) => MediaRecorder.isTypeSupported(m));
-  const stream = canvas.captureStream(doc.fps);
+  const mime = types.find((t) => MediaRecorder.isTypeSupported(t));
+  const stream = canvas.captureStream(m.fps);
   if (sound) stream.addTrack(sound.track);
   const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 8e6 } : { videoBitsPerSecond: 8e6 });
   const chunks: Blob[] = [];
@@ -30,13 +29,14 @@ export async function recordWebM(doc: Doc, canvas: HTMLCanvasElement, onProgress
 
   // with sound, frames follow the audio clock so picture and sound stay together
   const ac = sound ? await sound.start() : null;
-  const t0 = performance.now(), D = doc.duration, fps = doc.fps;
+  const t0 = performance.now(), D = m.duration, fps = m.fps;
   const elapsed = () => (ac ? Math.max(0, ac.c.currentTime - ac.when) : (performance.now() - t0) / 1000);
   await new Promise<void>((res) => {
     const step = () => {
       if (signal.aborted || rec.state !== 'recording') return res();
       const el = elapsed();
-      renderScene(ctx, doc, Math.min(D, Math.floor(el * fps) / fps));
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      m.render(ctx, Math.min(D, Math.floor(el * fps) / fps));
       onProgress(Math.min(1, el / D));
       if (el >= D + 1 / fps) return res();
       requestAnimationFrame(step);

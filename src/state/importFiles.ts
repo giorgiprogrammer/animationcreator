@@ -1,6 +1,6 @@
 import { fileToAsset, fileToSound, isSoundFile, putAsset, registerAssets } from '../core/assets';
 import { decodeSound } from '../core/audio';
-import { normalize } from '../core/model';
+import { normalizeProject } from '../core/model';
 import type { Asset, AudioClip, Layer, Pt } from '../core/types';
 import { ed } from './editor';
 
@@ -23,9 +23,9 @@ export function pickFiles(accept: string, multiple: boolean) {
 export async function openSceneFile(f: File) {
   try {
     const raw = JSON.parse(await f.text());
-    const doc = normalize(raw);
+    const p = normalizeProject(raw);
     registerAssets(raw.assets);
-    ed.replaceDoc(doc, `Opened ${f.name}`);
+    ed.replaceProject(p, `Opened ${f.name}${p.scenes.length > 1 ? ` · ${p.scenes.length} scenes` : ''}`);
   } catch (err) {
     ed.toast('Could not open that file: ' + ((err as Error).message || 'invalid JSON'));
   }

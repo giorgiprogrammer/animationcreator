@@ -6,7 +6,7 @@ import { ed } from './state/editor';
 import './styles.css';
 
 ed.start();
-void loadStoredAssets(ed.doc);
+void loadStoredAssets(ed.project.scenes);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

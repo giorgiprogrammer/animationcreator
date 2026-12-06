@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { ExportModal } from './components/ExportModal';
 import { Inspector } from './components/inspector/Inspector';
 import { LayersPanel } from './components/LayersPanel';
+import { MoviePlayer } from './components/MoviePlayer';
 import { Stage } from './components/stage/Stage';
 import { Timeline } from './components/timeline/Timeline';
 import { Toast } from './components/Toast';
@@ -38,6 +39,7 @@ export default function App() {
       </main>
       <Timeline />
       <ExportModal />
+      <MoviePlayer />
       <Toast />
     </div>
   );

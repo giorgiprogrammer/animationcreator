@@ -100,6 +100,26 @@ export interface Doc {
   layers: Layer[];
   /** sound clips on the timeline (music, voices, effects) */
   audio: AudioClip[];
+  /** how the movie goes into this scene from the one before (ignored for the first scene) */
+  transition?: Transition;
+}
+
+export type TransitionType = 'cut' | 'fade' | 'dissolve';
+export interface Transition {
+  type: TransitionType;
+  /** seconds */
+  dur: number;
+}
+
+/**
+ * A movie: scenes played one after another. Every scene is a Doc; they share
+ * size and frame rate so they can be cut together into one video.
+ */
+export interface Project {
+  kind: 'motion-studio-project';
+  version: 1;
+  name: string;
+  scenes: Doc[];
 }
 
 /** A sound placed on the timeline. The sound itself is an asset (kind 'audio'). */

@@ -6,9 +6,10 @@ import { guessShapes } from '../../core/lipsync';
 import { cropOf } from '../../core/geometry';
 import { kidsOf, shownChild } from '../../core/scene';
 import { BZ_PRESETS, bzOf, EASE_LABEL } from '../../core/easing';
-import { FPS_OPTIONS, TYPE_NAME } from '../../core/model';
+import { FPS_OPTIONS, TRANSITION_NAME, TRANSITIONS, TYPE_NAME } from '../../core/model';
+import { transOf } from '../../core/program';
 import { hasAnim, PMAP, valueAt } from '../../core/props';
-import type { AnimKey, AudioClip, Ease, Fps, Layer } from '../../core/types';
+import type { AnimKey, AudioClip, Ease, Fps, Layer, TransitionType } from '../../core/types';
 import { num } from '../../core/util';
 import { ed, type KeyEntry } from '../../state/editor';
 import { replaceImageFile, replaceSoundFile } from '../../state/importFiles';
@@ -29,11 +30,11 @@ function AnimField({ L, p, t }: { L: Layer; p: AnimKey; t: number }) {
 }
 
 function SceneInspector() {
-  const d = ed.doc;
+  const d = ed.doc, i = ed.scene, n = ed.project.scenes.length, tr = transOf(d);
   return (
     <>
       <section className="sec">
-        <h4>Scene</h4>
+        <h4>Scene {i + 1} of {n}</h4>
         <div className="fw"><span className="cap">Name</span><div className="fld"><TextField label="Scene name" value={d.name} onChange={(v) => ed.setDocProp('name', v)} /></div></div>
         <div className="g2">
           <NumField label="Width" value={d.width} dec={0} min={16} max={4096} int lazy onChange={(v) => ed.setDocProp('width', v)} />
@@ -45,6 +46,15 @@ function SceneInspector() {
           <SelectField<Fps> label="FPS" value={d.fps} options={FPS_OPTIONS.map((f) => [f, String(f)])} onChange={(v) => ed.setDocProp('fps', v)} />
         </div>
         <Check label="Loop playback" checked={d.loop} onChange={(v) => ed.setDocProp('loop', v)} />
+        {i > 0 && (
+          <div className="g2" style={{ marginTop: 10 }}>
+            <SelectField<TransitionType> label="Transition in" value={tr.type} options={TRANSITIONS.map((t) => [t, TRANSITION_NAME[t]])}
+              onChange={(v) => ed.setTransition(i, { type: v })} />
+            <NumField label="Transition length" value={tr.dur} unit="s" step={0.05} dec={2} min={0.05} max={5} disabled={tr.type === 'cut'}
+              onChange={(v) => ed.setTransition(i, { dur: v })} />
+          </div>
+        )}
+        <p className="note">Size and FPS are the same for every scene of the movie. Scenes: the strip above the timeline (PageUp / PageDown switch).</p>
         <p className="note">Select a layer on the stage or in the Layers panel to edit it. Nothing selected shows these scene settings.</p>
       </section>
       <section className="sec tips">

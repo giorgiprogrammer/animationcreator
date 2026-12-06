@@ -1,11 +1,12 @@
 import { Circle, Copy, Download, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { sceneData } from '../core/assets';
+import { projectData } from '../core/assets';
+import { projectMovie, sceneMovie } from '../core/program';
 import { buildSVG } from '../core/exportSvg';
 import { canRecord, recordWebM } from '../core/recordWebm';
-import { renderScene } from '../core/render';
 import { ed, type ExportTab } from '../state/editor';
 import { useVersion } from '../state/hooks';
+import { slugify } from '../core/util';
 import { copyText, downloadFile, sceneFileBase } from '../utils/download';
 
 const TABS: [ExportTab, string][] = [['json', 'JSON data'], ['svg', 'Animated SVG'], ['css', 'CSS keyframes'], ['webm', 'WebM video']];
@@ -31,7 +32,9 @@ function SvgPreview({ svg }: { svg: string }) {
 }
 
 function WebmTab() {
-  const { doc } = ed;
+  const { doc, project } = ed, many = project.scenes.length > 1;
+  const [whole, setWhole] = useState(many);
+  const movie = useMemo(() => (whole && many ? projectMovie(project) : sceneMovie(doc)), [whole, many, project, doc]);
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'idle' | 'rec' | 'done'>('idle');
   const [progress, setProgress] = useState(0);
@@ -39,11 +42,11 @@ function WebmTab() {
   const abort = useRef<AbortController | null>(null);
   const canvas = useMemo(() => {
     const c = document.createElement('canvas');
-    c.width = doc.width;
-    c.height = doc.height;
-    renderScene(c.getContext('2d')!, doc, ed.curT());
+    c.width = movie.width;
+    c.height = movie.height;
+    movie.render(c.getContext('2d')!, whole && many ? 0 : ed.curT());
     return c;
-  }, [doc]);
+  }, [movie, whole, many]);
   useEffect(() => {
     if (state !== 'done') host.current?.replaceChildren(canvas);
   }, [canvas, state]);
@@ -55,7 +58,7 @@ function WebmTab() {
     setState('rec');
     setResult(null);
     try {
-      const blob = await recordWebM(doc, canvas, setProgress, abort.current.signal);
+      const blob = await recordWebM(movie, canvas, setProgress, abort.current.signal);
       if (!blob) return;
       setResult({ blob, url: URL.createObjectURL(blob) });
       setState('done');
@@ -68,7 +71,13 @@ function WebmTab() {
   const ok = canRecord();
   return (
     <>
-      <p className="desc">Records the scene in real time with MediaRecorder: {doc.duration}s at {doc.fps} fps, {doc.width}×{doc.height}{doc.audio.some((c) => !c.muted) ? ', with its sound' : ''}. Keep this tab in front while it records.</p>
+      {many && (
+        <div className="seg2" role="radiogroup" aria-label="What to record">
+          <button className={whole ? 'on' : ''} role="radio" aria-checked={whole} disabled={state === 'rec'} onClick={() => setWhole(true)}>Whole movie ({project.scenes.length} scenes)</button>
+          <button className={!whole ? 'on' : ''} role="radio" aria-checked={!whole} disabled={state === 'rec'} onClick={() => setWhole(false)}>This scene: {doc.name}</button>
+        </div>
+      )}
+      <p className="desc">Records {whole && many ? 'the whole movie' : 'the scene'} in real time with MediaRecorder: {Math.round(movie.duration * 10) / 10}s at {movie.fps} fps, {movie.width}×{movie.height}{movie.sound.audio.some((c) => !c.muted) ? ', with its sound' : ''}. Keep this tab in front while it records.</p>
       <div className="pv" ref={host}>
         {state === 'done' && result && <video src={result.url} controls loop muted={!doc.audio.length} autoPlay playsInline />}
       </div>
@@ -77,7 +86,7 @@ function WebmTab() {
         <button className="btn primary" disabled={!ok || state === 'rec'} onClick={record}>
           <Circle size={14} fill="currentColor" /> {state === 'rec' ? 'Recording…' : state === 'done' ? 'Record again' : 'Record WebM'}
         </button>
-        {result && <button className="btn" onClick={() => downloadFile(sceneFileBase() + '.webm', result.blob)}><Download size={14} /> Download {sceneFileBase()}.webm</button>}
+        {result && <button className="btn" onClick={() => downloadFile(sceneFileBase() + (whole && many ? '' : '-' + slugify(doc.name)) + '.webm', result.blob)}><Download size={14} /> Download {sceneFileBase()}.webm</button>}
       </div>
       {!ok && <p className="desc">This browser cannot record a canvas (MediaRecorder or captureStream is missing). Chrome, Edge and Firefox can.</p>}
     </>
@@ -109,13 +118,13 @@ export function ExportModal() {
         </header>
         <div className="mbody">
           {tab === 'json' && (
-            <CodePane desc={`Complete keyframe data for “${doc.name}”: ${doc.layers.length} layers, ${doc.duration}s at ${doc.fps} fps. Re-open it with File → Open JSON, or drive your own player with it.`}
-              code={JSON.stringify(sceneData(doc), null, 2)} file={base + '.json'} mime="application/json" />
+            <CodePane desc={`The whole movie “${ed.project.name}”: ${ed.project.scenes.length} scene${ed.project.scenes.length === 1 ? '' : 's'}, with their layers, keyframes, sounds and pictures. Re-open it with File → Open JSON, or drive your own player with it.`}
+              code={JSON.stringify(projectData(ed.project), null, 2)} file={base + '.json'} mime="application/json" />
           )}
           {tab === 'svg' && svg && (
             <>
               <SvgPreview svg={svg.svg} />
-              <CodePane desc={`A standalone SVG animated with CSS @keyframes (${doc.layers.filter((l) => l.visible).length} visible layers, sampled at ${doc.fps} fps and simplified, ${frames} frames). It plays in any modern browser, in an <img>, or inline.${doc.audio.length ? ' SVG has no sound: use WebM video to keep it.' : ''}`}
+              <CodePane desc={`A standalone SVG animated with CSS @keyframes (${doc.layers.filter((l) => l.visible).length} visible layers, sampled at ${doc.fps} fps and simplified, ${frames} frames). It plays in any modern browser, in an <img>, or inline.${doc.audio.length ? ' SVG has no sound: use WebM video to keep it.' : ''}${ed.project.scenes.length > 1 ? ` This is the current scene (“${doc.name}”); WebM video records the whole movie.` : ''}`}
                 code={svg.svg} file={base + '.svg'} mime="image/svg+xml" />
             </>
           )}

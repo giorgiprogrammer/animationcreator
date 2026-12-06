@@ -1,4 +1,4 @@
-import type { Asset, Doc } from './types';
+import type { Asset, Doc, Project } from './types';
 import { uid } from './util';
 
 /*
@@ -54,14 +54,16 @@ export async function imagesReady(doc: Doc) {
   );
 }
 
-/** The document plus the pictures it uses: what a saved .json file holds. */
-export function sceneData(doc: Doc) {
+/** The movie plus the pictures and sounds its scenes use: what a saved .json file holds. */
+export function projectData(p: Project) {
   const assets: Record<string, Asset> = {};
-  for (const id of assetIds(doc)) {
-    const a = store.get(id);
-    if (a) assets[id] = a;
+  for (const d of p.scenes) {
+    for (const id of assetIds(d)) {
+      const a = store.get(id);
+      if (a) assets[id] = a;
+    }
   }
-  return Object.keys(assets).length ? { ...doc, assets } : doc;
+  return Object.keys(assets).length ? { ...p, assets } : p;
 }
 
 /** Register the pictures and sounds bundled in an opened scene file. */
@@ -79,9 +81,9 @@ export function registerAssets(raw: unknown) {
   }
 }
 
-/** Load the stored pictures the document uses and drop the ones nothing refers to any more. */
-export async function loadStoredAssets(doc: Doc) {
-  const keep = assetIds(doc);
+/** Load the stored pictures and sounds the scenes use and drop the ones nothing refers to any more. */
+export async function loadStoredAssets(docs: Doc[]) {
+  const keep = new Set(docs.flatMap((d) => [...assetIds(d)]));
   const all = await idb<Asset[]>('readonly', (s) => s.getAll());
   if (!all) return;
   for (const a of all) {

@@ -1,13 +1,44 @@
 import { isEase } from './easing';
 import { PROPS } from './props';
 import { orderLayers } from './scene';
-import type { Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
+import type { Project, Transition, TransitionType, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
 import { clamp, isHex, uid } from './util';
 
 export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path', 'image', 'group', 'camera'];
 export const TYPE_NAME: Record<LayerType, string> = { rect: 'Rectangle', ellipse: 'Ellipse', star: 'Star', text: 'Text', path: 'Path', image: 'Image', group: 'Group', camera: 'Camera' };
 export const PALETTE = ['#5b8cff', '#ff6b6b', '#f2c14e', '#3ddc97', '#b06bff', '#ff9f5b', '#4fd1e8'];
 export const FPS_OPTIONS: Fps[] = [24, 30, 60];
+export const TRANSITIONS: TransitionType[] = ['cut', 'fade', 'dissolve'];
+export const TRANSITION_NAME: Record<TransitionType, string> = { cut: 'Cut', fade: 'Fade through black', dissolve: 'Dissolve' };
+
+/** A movie with one scene. */
+export const projectOf = (d: Doc, name = d.name): Project => ({ kind: 'motion-studio-project', version: 1, name: String(name).slice(0, 80), scenes: [d] });
+
+/** Scenes share the first scene's size and frame rate (and cameras keep the artboard's shape). */
+export function syncScenes(p: Project) {
+  const s0 = p.scenes[0];
+  for (const d of p.scenes) {
+    d.width = s0.width;
+    d.height = s0.height;
+    d.fps = s0.fps;
+    for (const L of d.layers) if (L.type === 'camera') { L.props.w = d.width; L.props.h = d.height; }
+  }
+  return p;
+}
+
+/** Validate a saved movie; a file with a single scene (older saves) becomes a one-scene movie. */
+export function normalizeProject(input: unknown): Project {
+  const d = input as Record<string, unknown> | null;
+  if (d && typeof d === 'object' && Array.isArray(d.scenes)) {
+    const scenes: Doc[] = [];
+    for (const s of d.scenes) {
+      try { scenes.push(normalize(s)); } catch { /* skip a broken scene */ }
+    }
+    if (!scenes.length) throw new Error('This movie has no readable scenes.');
+    return syncScenes({ kind: 'motion-studio-project', version: 1, name: String(d.name || scenes[0].name).slice(0, 80), scenes });
+  }
+  return projectOf(normalize(input));
+}
 
 export function baseProps(type: LayerType): LayerProps {
   const b: LayerProps = {
@@ -175,6 +206,8 @@ export function normalize(input: unknown): Doc {
     for (const k of L.tracks.swap ?? []) k.v = m(String(k.v));
   }
   o.layers = orderLayers(o.layers);
+  const tr = d.transition as Partial<Transition> | undefined;
+  if (tr && TRANSITIONS.includes(tr.type as TransitionType)) o.transition = { type: tr.type as TransitionType, dur: clamp(+(tr.dur ?? 0.5) || 0.5, 0.05, 5) };
   for (const raw of (Array.isArray(d.audio) ? d.audio : []) as Record<string, unknown>[]) {
     if (!raw || typeof raw.asset !== 'string' || !raw.asset) continue;
     const n = (v: unknown, def: number) => (isFinite(+(v as number)) ? +(v as number) : def);

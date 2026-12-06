@@ -44,7 +44,8 @@ function FileMenu() {
         onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPos({ left: r.left, top: r.bottom + 6 }); setOpen(!open); }}>File</button>
       {open && (
         <div id="file-menu" className="menu" role="menu" style={pos}>
-          {item(FilePlus, 'New blank scene', ed.newScene)}
+          {item(FilePlus, 'New blank movie', ed.newScene)}
+          {item(FilePlus, 'Add scene', ed.addScene)}
           {item(Play, 'Load demo scene', ed.loadDemo)}
           {item(PersonStanding, 'Load character demo', ed.loadCharacterDemo)}
           <hr />
@@ -74,7 +75,7 @@ export function Toolbar() {
     <header id="top">
       <div className="brand"><div className="logo" aria-hidden="true" /><span>Motion Studio</span></div>
       <FileMenu />
-      <TextField inputId="docname" label="Scene name" value={ed.doc.name} onChange={(v) => ed.setDocProp('name', v)} />
+      <TextField inputId="docname" label="Movie name" value={ed.project.name} onChange={ed.setProjectName} />
       <div className="sep" />
       <div className="tools" role="toolbar" aria-label="Tools">
         {TOOLS.map(([t, Icon, title]) => (

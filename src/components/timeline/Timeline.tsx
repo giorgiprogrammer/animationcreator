@@ -9,6 +9,7 @@ import { clamp, num } from '../../core/util';
 import { ed } from '../../state/editor';
 import { useFrameTime, useVersion } from '../../state/hooks';
 import { KeyButton } from '../inspector/fields';
+import { ScenesBar } from './ScenesBar';
 import { TransportBar } from './TransportBar';
 
 function drawRuler(c: HTMLCanvasElement, box: HTMLElement) {
@@ -283,6 +284,7 @@ export function Timeline() {
   return (
     <section id="timeline" aria-label="Timeline">
       <TimelineResizer />
+      <ScenesBar />
       <TransportBar />
       <div id="tl-main" ref={mainRef}>
         <div id="tl-head" className="tr">

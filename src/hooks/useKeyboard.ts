@@ -16,7 +16,7 @@ export function useKeyboard() {
       const t = e.target as HTMLElement, tag = t.tagName, type = (t as HTMLInputElement).type;
       const typing = (tag === 'INPUT' && !['checkbox', 'color', 'button', 'range'].includes(type)) || tag === 'TEXTAREA' || tag === 'SELECT';
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-      if (ed.ui.exportTab) return; // the modal handles its own keys
+      if (ed.ui.exportTab || ed.ui.movie) return; // the modal handles its own keys
       if (mod && (k === 'z' || k === 'y')) {
         if (typing && (type === 'text' || tag === 'TEXTAREA')) return;
         e.preventDefault();
@@ -107,6 +107,7 @@ export function useKeyboard() {
       if (k === 'l') return ed.act(() => ed.setDocProp('loop', !ed.doc.loop));
       if (k === 'm' && ed.doc.audio.length) return ed.toggleMute();
       if (k === 'c' && !e.shiftKey) return ed.toggleCamView();
+      if (e.key === 'PageUp' || e.key === 'PageDown') { e.preventDefault(); return ed.switchScene(ed.scene + (e.key === 'PageUp' ? -1 : 1)); }
     };
     const up = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || !space.held) return;
@@ -117,7 +118,7 @@ export function useKeyboard() {
     const blur = () => { space.held = false; };
     const paste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement;
-      if (ed.ui.exportTab || t.closest?.('input,textarea,select,[contenteditable]')) return;
+      if (ed.ui.exportTab || ed.ui.movie || t.closest?.('input,textarea,select,[contenteditable]')) return;
       const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
       if (!files.length) return;
       e.preventDefault();
