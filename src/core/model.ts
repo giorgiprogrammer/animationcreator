@@ -48,7 +48,7 @@ export function baseProps(type: LayerType): LayerProps {
     text: 'Text', fontSize: 48, fontWeight: 700, fontFamily: 'Inter',
     pts: [], closed: false, smooth: false,
     asset: '', flipX: false, flipY: false, swapMode: false, swap: '', cropX: 0, cropY: 0, cropW: 1, cropH: 1,
-    blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0, shake: 0, shakeSpeed: 8,
+    blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0, shake: 0, shakeSpeed: 8, orient: false,
   };
   if (type === 'rect') b.radius = 12;
   if (type === 'star') b.fill = '#f2c14e';
@@ -188,6 +188,8 @@ export function normalize(input: unknown): Doc {
             ease: p.discrete ? 'hold' : isEase(k.ease) ? k.ease : 'linear',
           };
           if (Array.isArray(k.bz) && k.bz.length === 4 && k.bz.every((n) => isFinite(+n))) kf.bz = k.bz.map(Number) as Bz;
+          if (p.k === 'x' && Array.isArray(k.sp) && k.sp.length === 4 && k.sp.every((n) => isFinite(+n) && Math.abs(+n) < 1e6))
+            kf.sp = k.sp.map(Number) as [number, number, number, number];
           return kf;
         })
         .sort((a, b) => a.t - b.t);

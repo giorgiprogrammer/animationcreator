@@ -338,3 +338,7 @@ input[type=color]::-moz-color-swatch{border:1px solid rgba(255,255,255,.18);bord
 .vopts select{height:28px;background:var(--bg2);color:var(--ink);border:1px solid var(--line2);border-radius:6px;font-size:12px}
 .vopts .chk{height:auto}
 .vbusy{align-self:center;color:var(--mute);font:12px var(--mono)}
+/* motion path */
+.follow{display:grid;grid-template-columns:1fr 86px;gap:6px;align-items:end;margin-top:8px}
+.follow select{height:30px;background:var(--bg2);color:var(--ink);border:1px solid var(--line2);border-radius:6px;font-size:12px;min-width:0}
+.follow .btn{grid-column:1 / -1;justify-content:center}

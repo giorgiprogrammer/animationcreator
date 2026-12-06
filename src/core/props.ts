@@ -1,4 +1,5 @@
 import { easeFn } from './easing';
+import { curvePos } from './motion';
 import type { AnimKey, Keyframe, Layer, LayerState, PropValue } from './types';
 import { hex2rgb, num, rgb2hex } from './util';
 
@@ -60,6 +61,11 @@ export const keyAt = (tr: Keyframe[] | undefined, t: number, fps: number) =>
 export function valueAt(L: Layer, p: AnimKey, t: number): PropValue {
   const tr = L.tracks[p];
   if (!tr || !tr.length) return L.props[p];
+  if (p === 'x' || p === 'y') {
+    // on a bent stretch of the motion path
+    const c = curvePos(L, t);
+    if (c) return c[p === 'x' ? 0 : 1];
+  }
   if (t <= tr[0].t) return tr[0].v;
   const last = tr[tr.length - 1];
   if (t >= last.t) return last.v;
@@ -75,7 +81,7 @@ export const numAt = (L: Layer, p: Exclude<AnimKey, 'fill' | 'swap'>, t: number)
 export const stateAt = (L: Layer, t: number): LayerState => ({
   x: numAt(L, 'x', t),
   y: numAt(L, 'y', t),
-  rotation: numAt(L, 'rotation', t),
+  rotation: numAt(L, 'rotation', t) + (L.props.orient ? headingAt(L, t) : 0),
   scaleX: numAt(L, 'scaleX', t),
   scaleY: numAt(L, 'scaleY', t),
   opacity: numAt(L, 'opacity', t),
@@ -87,6 +93,34 @@ export const stateAt = (L: Layer, t: number): LayerState => ({
   hue: numAt(L, 'hue', t),
   shake: numAt(L, 'shake', t),
 });
+
+/**
+ * The direction the layer travels at `t` (degrees, parent space), for "turn along the path".
+ * Where it stands still it keeps the last direction it moved in (or the first one it will move in).
+ */
+export function headingAt(L: Layer, t: number): number {
+  const ks = [...(L.tracks.x ?? []), ...(L.tracks.y ?? [])];
+  if (ks.length < 2) return 0;
+  let t0 = Infinity, t1 = -Infinity;
+  for (const k of ks) {
+    if (k.t < t0) t0 = k.t;
+    if (k.t > t1) t1 = k.t;
+  }
+  if (t1 - t0 <= 1e-6) return 0;
+  const pos = (u: number): [number, number] => [numAt(L, 'x', u), numAt(L, 'y', u)];
+  const dir = (a: number, b: number) => {
+    const p = pos(a), q = pos(b), dx = q[0] - p[0], dy = q[1] - p[1];
+    return Math.hypot(dx, dy) > 1e-6 ? (Math.atan2(dy, dx) * 180) / Math.PI : null;
+  };
+  const tt = Math.min(t1, Math.max(t0, t)), h = Math.min(1 / 240, (t1 - t0) / 8);
+  let d = dir(Math.max(t0, tt - h), Math.min(t1, tt + h));
+  const step = (t1 - t0) / 120;
+  for (let k = 1; d === null && k <= 120; k++) {
+    if (tt - k * step >= t0 - 1e-9) d = dir(tt - k * step, tt - (k - 1) * step);
+    if (d === null && tt + k * step <= t1 + 1e-9) d = dir(tt + (k - 1) * step, tt + k * step);
+  }
+  return d ?? 0;
+}
 
 /** CSS / canvas filter for the effect values; `blurK` converts blur from layer units to the target's pixels. */
 export function filterCss(S: LayerState, blurK = 1) {

@@ -20,6 +20,8 @@ export interface Keyframe {
   /** easing of the segment that starts at this keyframe */
   ease: Ease;
   bz?: Bz;
+  /** x keys: the motion path bends from here to the next position key (out handle, then the next key's in handle) */
+  sp?: [number, number, number, number];
 }
 
 /** Every layer carries the full prop set; each type uses the fields that apply to it. */
@@ -64,6 +66,8 @@ export interface LayerProps {
   /** camera: shake strength (px, animatable) and how fast it shakes (1–30) */
   shake: number;
   shakeSpeed: number;
+  /** turn the layer to face the way it moves along its motion path */
+  orient: boolean;
   /** effects (any layer), animatable */
   blur: number;
   brightness: number;

@@ -4,6 +4,8 @@ import { strokeOutline, type Sample } from '../core/brush';
 import { onAssetChange, getAsset } from '../core/assets';
 import { characterDoc } from '../core/demoCharacter';
 import { clipAssetsReady, cloneLayers, makeClip, type Clip, type KeyItem } from '../core/clipboard';
+import { bendThrough, bez, curveSeg, paramAt, posEnds, smoothHandles, splitCurve, type PosSeg, type Sp } from '../core/motion';
+import { easeFn } from '../core/easing';
 import { audioSig, audioTime, bufferFor, playAudio, scrubAudio, setMuted, sourceDur, stopAudio, unlockAudio } from '../core/audio';
 import { frameLoudness, shapeFrames } from '../core/lipsync';
 import { cropOf, geom, pictureRect, pointInPath, pointInStroke, type Bounds } from '../core/geometry';
@@ -385,6 +387,8 @@ class Editor {
   /* ---------- keyframes & animated properties ---------- */
   keyAt = (tr: Keyframe[] | undefined, t: number) => keyAt(tr, t, this.doc.fps);
   upsertKey(L: Layer, p: AnimKey, t: number, v: PropValue) {
+    // a new position key on a bent stretch of the motion path splits the curve, so its shape stays
+    if ((p === 'x' || p === 'y') && !this.keyAt(L.tracks[p], t)) this.splitPosAt(L, t);
     const tr = L.tracks[p] ?? (L.tracks[p] = []);
     const ex = this.keyAt(tr, t);
     if (ex) { ex.v = v; return ex; }
@@ -1170,6 +1174,181 @@ class Editor {
     this.autosave();
   };
 
+  /* ---------- motion path ---------- */
+  /** Moments with a position key (x or y), with where the layer is then (parent space). */
+  posKeys = (L: Layer) => {
+    const ts: number[] = [];
+    for (const k of [...(L.tracks.x ?? []), ...(L.tracks.y ?? [])]) if (!ts.some((t) => Math.abs(t - k.t) < 1e-4)) ts.push(k.t);
+    return ts.sort((a, b) => a - b).map((t) => ({ t, x: numAt(L, 'x', t), y: numAt(L, 'y', t) }));
+  };
+  /** Write x and y keys at `t` (call inside act / begin-end). */
+  setPosKey = (L: Layer, t: number, x: number, y: number) => {
+    const P = L.props as unknown as Record<string, PropValue>;
+    for (const [p, v] of [['x', x], ['y', y]] as const) {
+      if (!L.tracks[p]?.length) P[p] = v;
+      this.upsertKey(L, p, t, v);
+    }
+  };
+  /** Every position key gets its partner (an x key with a y key), so the path can bend between them. */
+  pairPosKeys = (L: Layer) => {
+    for (const k of this.posKeys(L)) this.setPosKey(L, k.t, num(k.x, 2), num(k.y, 2));
+  };
+  /** Index of the x key at `t`. */
+  private xIndex(L: Layer, t: number) {
+    return (L.tracks.x ?? []).findIndex((k) => Math.abs(k.t - t) < 1e-4);
+  }
+  /** Split the bent segment around `t` into two that keep its shape (a key is about to be added at `t`). */
+  private splitPosAt(L: Layer, t: number) {
+    const xs = L.tracks.x;
+    if (!xs?.some((k) => k.sp)) return;
+    const i = xs.findIndex((k, j) => j < xs.length - 1 && k.t < t - 1e-4 && xs[j + 1].t > t + 1e-4);
+    const s = i >= 0 ? curveSeg(L, i) : null;
+    if (!s) return;
+    const f = easeFn(s.a), u = f ? paramAt(s, f((t - s.a.t) / (s.b.t - s.a.t))) : 0;
+    const { first, second, m } = splitCurve(s, u), r = (h: Sp) => h.map((v) => num(v, 2)) as Sp;
+    const ya = L.tracks.y!.find((k) => Math.abs(k.t - s.a.t) < 1e-4)!;
+    s.a.sp = r(first);
+    const kx = K(t, num(m[0], 2), s.a.ease, s.a.bz ? [...s.a.bz] : undefined), ky = K(t, num(m[1], 2), ya.ease, ya.bz ? [...ya.bz] : undefined);
+    kx.sp = r(second);
+    xs.push(kx);
+    xs.sort((a, b) => a.t - b.t);
+    L.tracks.y!.push(ky);
+    L.tracks.y!.sort((a, b) => a.t - b.t);
+  }
+  /** Drag on the motion path: a key square (`t`), a segment's bend point, or a curve handle; `q` in parent space. */
+  moveMotion = (L: Layer, h: { k: 'key' | 'bend' | 'out' | 'in'; t: number }, q: Pt2, free = false) => {
+    if (h.k === 'key') {
+      this.setPosKey(L, h.t, num(q[0], 1), num(q[1], 1));
+      return this.changed();
+    }
+    const xs = L.tracks.x ?? [], i = this.xIndex(L, h.t), e = i >= 0 ? posEnds(L, i) : null;
+    if (!e) return;
+    const a = xs[i], r = (h: number[]) => h.map((v) => num(v, 2)) as Sp;
+    if (h.k === 'bend') a.sp = r(bendThrough(e.p0, e.p1, q));
+    else {
+      const sp = [...(a.sp ?? [0, 0, 0, 0])] as Sp, out = h.k === 'out', base = out ? e.p0 : e.p1;
+      const dx = q[0] - base[0], dy = q[1] - base[1], d = Math.hypot(dx, dy);
+      if (out) { sp[0] = dx; sp[1] = dy; } else { sp[2] = dx; sp[3] = dy; }
+      a.sp = r(sp);
+      // keep the path smooth through the key: the neighbour's handle turns to stay in line (Alt: just this one)
+      const j = out ? i - 1 : i + 1, nb = xs[j];
+      if (!free && d > 1e-6 && nb?.sp && posEnds(L, j)) {
+        const o = out ? [2, 3] : [0, 1], len = Math.hypot(nb.sp[o[0]], nb.sp[o[1]]);
+        const n = [...nb.sp] as Sp;
+        n[o[0]] = (-dx / d) * len;
+        n[o[1]] = (-dy / d) * len;
+        nb.sp = r(n);
+      }
+    }
+    this.changed();
+  };
+  /** The bent segment starting at `t` becomes straight again. */
+  straightenSeg = (L: Layer, t: number) => {
+    const k = L.tracks.x?.[this.xIndex(L, t)];
+    if (!k?.sp || this.isLocked(L)) return;
+    this.act(() => { delete k.sp; });
+  };
+  /** A new position key at `t` where the layer already is (the path keeps its shape). */
+  addPosKey = (L: Layer, t: number) => {
+    if (this.isLocked(L)) return;
+    const fps = this.doc.fps, tf = Math.round(t * fps) / fps, x = numAt(L, 'x', tf), y = numAt(L, 'y', tf);
+    this.act(() => {
+      this.pairPosKeys(L);
+      this.setPosKey(L, tf, num(x, 2), num(y, 2));
+    });
+    this.toast(`Position key at frame ${Math.round(tf * fps)} · drag its square to reshape the path`);
+  };
+  /** One smooth curve through all the position keys. */
+  smoothPath = (L: Layer) => {
+    if (this.isLocked(L)) return;
+    this.act(() => {
+      this.pairPosKeys(L);
+      const ks = this.posKeys(L), hs = smoothHandles(ks.map((k): Pt2 => [k.x, k.y]));
+      hs.forEach((h, i) => {
+        const k = L.tracks.x![this.xIndex(L, ks[i].t)];
+        if (!k) return;
+        if (Math.hypot(ks[i + 1].x - ks[i].x, ks[i + 1].y - ks[i].y) < 0.5) delete k.sp;
+        else k.sp = h.map((v) => num(v, 2)) as Sp;
+      });
+    });
+    this.toast('Smooth motion path · drag the ◇ points or round handles to shape it');
+  };
+  straightPath = (L: Layer) => {
+    if (this.isLocked(L)) return;
+    this.act(() => { for (const k of L.tracks.x ?? []) delete k.sp; });
+  };
+  /**
+   * Move along a drawn path: position keys at its points from the playhead, `dur` seconds in all,
+   * spaced so the speed is even, and bent like the path. The path layer is hidden (it is the guide).
+   */
+  followPath = (L: Layer, P: Layer, dur: number) => {
+    if (P.type !== 'path' || P.props.pts.length < 2 || this.isLocked(L)) return;
+    const fps = this.doc.fps, D = this.doc.duration;
+    let t0 = Math.round(this.curT() * fps) / fps;
+    if (t0 > D - 2 / fps) t0 = 0;
+    const t1 = Math.min(D, t0 + Math.max(2 / fps, dur));
+    // the path's points, in the space the layer moves in
+    const M = this.worldMat(P, t0), Pi = inv(this.parentMat(L, t0)) ?? ID;
+    let pts = P.props.pts.map((p): Pt2 => {
+      const w = apply(M, p[0], p[1]);
+      return apply(Pi, w[0], w[1]) as Pt2;
+    });
+    const closed = P.props.closed && pts.length > 2, smooth = P.props.smooth && pts.length > 2;
+    const build = (ps: Pt2[]) => {
+      const ring = closed ? [...ps, ps[0]] : ps, hs = smooth ? smoothHandles(ps, closed) : null;
+      const seg = (i: number): PosSeg => {
+        const h = hs?.[i] ?? [0, 0, 0, 0], p0 = ring[i], p1 = ring[i + 1];
+        return { i, a: K(0, 0), b: K(0, 0), p0, p1, c1: [p0[0] + h[0], p0[1] + h[1]], c2: [p1[0] + h[2], p1[1] + h[3]] };
+      };
+      const lens = ring.slice(1).map((_, i) => {
+        const s = seg(i);
+        let n = 0, prev = s.p0;
+        for (let j = 1; j <= 16; j++) {
+          const q = bez(s, j / 16);
+          n += Math.hypot(q[0] - prev[0], q[1] - prev[1]);
+          prev = q;
+        }
+        return n;
+      });
+      return { ring, hs, lens };
+    };
+    let b = build(pts);
+    // even speed: time follows the distance along the path; points that would share a frame are dropped
+    const frames = (lens: number[]) => {
+      const total = lens.reduce((a, c) => a + c, 0) || 1;
+      let acc = 0;
+      return [t0, ...lens.map((l) => { acc += l; return Math.round((t0 + ((t1 - t0) * acc) / total) * fps) / fps; })];
+    };
+    let ts = frames(b.lens);
+    if (new Set(ts.map((t) => Math.round(t * fps))).size < ts.length) {
+      const keep = ts.map((t, i) => i === 0 || i === ts.length - 1 || Math.round(t * fps) !== Math.round(ts[i - 1] * fps));
+      const ring = b.ring.filter((_, i) => keep[i]);
+      pts = closed ? ring.slice(0, -1) : ring;
+      b = build(pts);
+      ts = frames(b.lens);
+    }
+    this.act(() => {
+      for (const p of ['x', 'y'] as const) {
+        const tr = L.tracks[p];
+        if (!tr) continue;
+        L.tracks[p] = tr.filter((k) => k.t < t0 - 1e-4 || k.t > t1 + 1e-4);
+        if (!L.tracks[p]!.length) delete L.tracks[p];
+      }
+      // the stretch leading into the path starts straight
+      for (const k of L.tracks.x ?? []) if (k.t < t0 && k.sp) delete k.sp;
+      b.ring.forEach((p, i) => this.setPosKey(L, ts[i], num(p[0], 2), num(p[1], 2)));
+      for (const p of ['x', 'y'] as const)
+        for (const k of L.tracks[p] ?? []) if (k.t >= t0 - 1e-4 && k.t <= t1 + 1e-4) { k.ease = 'linear'; delete k.bz; }
+      b.hs?.forEach((h, i) => {
+        const k = L.tracks.x![this.xIndex(L, ts[i])];
+        if (k) k.sp = h.map((v) => num(v, 2)) as Sp;
+      });
+      P.visible = false;
+    });
+    this.setSel([L.id]);
+    this.toast(`${L.name} follows ${P.name} from frame ${Math.round(t0 * fps)} to ${Math.round(t1 * fps)} · the path is hidden now (eye in Layers)`);
+  };
+
   /* ---------- copy & paste ---------- */
   /** The last copy, for pasting when the system clipboard cannot be read. */
   clipboard: Clip | null = null;
@@ -1191,6 +1370,7 @@ class Editor {
           l: ls.indexOf(e.L), p: e.p, dt: e.k.t - t0, v: e.k.v, ease: e.k.ease,
           ...(e.k.bz ? { bz: [...e.k.bz] as Bz } : {}),
           ...(e.p === 'swap' ? { vName: this.byId(String(e.k.v))?.name } : {}),
+          ...(e.k.sp ? { sp: [...e.k.sp] as Sp } : {}),
         })),
       });
       what = `${keys.length} keyframe${keys.length > 1 ? 's' : ''}`;
@@ -1295,6 +1475,8 @@ class Editor {
           nk.ease = PMAP[k.p].discrete ? 'hold' : k.ease;
           if (k.bz) nk.bz = [...k.bz] as Bz;
           else delete nk.bz;
+          if (k.sp) nk.sp = [...k.sp] as Sp;
+          else delete nk.sp;
           made.add(nk.id);
           used.add(L.id);
         }

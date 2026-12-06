@@ -1,4 +1,4 @@
-import { AudioLines, MonitorPlay, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { sourceDur } from '../../core/audio';
@@ -410,6 +410,46 @@ function CameraSection({ L, t }: { L: Layer; t: number }) {
   );
 }
 
+/** Motion path: smooth / straight, turn along it, follow a drawn path. */
+function MotionSection({ L }: { L: Layer }) {
+  const dis = ed.isLocked(L), keys = ed.posKeys(L), bent = !!L.tracks.x?.some((k) => k.sp);
+  const paths = ed.doc.layers.filter((l) => l.type === 'path' && l.id !== L.id && l.props.pts.length > 1);
+  const [pid, setPid] = useState('');
+  const [dur, setDur] = useState(2);
+  const P = paths.find((l) => l.id === pid) ?? paths[0];
+  return (
+    <section className="sec">
+      <h4><Route size={14} /> Motion path</h4>
+      {keys.length >= 2 ? (
+        <>
+          <div className="btnrow">
+            <button type="button" className="btn" disabled={dis} onClick={() => ed.smoothPath(L)} title="One smooth curve through all the position keys"><Spline size={14} /> Smooth curve</button>
+            <button type="button" className="btn" disabled={dis || !bent} onClick={() => ed.straightPath(L)}>Straight lines</button>
+          </div>
+          <Check label="Turn along the path" checked={L.props.orient} disabled={dis} onChange={(v) => ed.setStatic('orient', v)} />
+          <p className="note">
+            On the stage: drag a ▢ to move that key, a ◇ to bend the stretch, the round handles to shape the bend (Alt: one side only).
+            Double-click the path to add a key there, a ◇ to straighten it. Dots are frames: close together means slow.
+          </p>
+        </>
+      ) : (
+        <p className="note">Key X and Y at two or more moments and the path shows on the stage, ready to bend. Or let the layer follow a path drawn with the pen:</p>
+      )}
+      {paths.length > 0 && (
+        <div className="follow">
+          <select value={P?.id ?? ''} disabled={dis} onChange={(e) => setPid(e.target.value)} aria-label="Path to follow">
+            {paths.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+          <NumField label="Seconds" value={dur} dec={1} step={0.5} min={0.1} max={120} disabled={dis} onChange={setDur} />
+          <button type="button" className="btn" disabled={dis || !P} onClick={() => P && ed.followPath(L, P, dur)} title="Position keys along the path from the playhead; the path is hidden as a guide">
+            <Route size={14} /> Follow path
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function LayerInspector({ L, t }: { L: Layer; t: number }) {
   const n = ed.ui.sel.length, es = ed.selKeyEntries(), dis = L.locked;
   return (
@@ -419,7 +459,7 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
         {n > 1 && <p className="note">{n} layers selected · edits apply to all of them, values shown for “{L.name}”.</p>}
         {dis && <p className="note">This layer is locked. Unlock it in the Layers panel to edit.</p>}
       </section>
-      {L.type === 'camera' ? <CameraSection L={L} t={t} /> : <>
+      {L.type === 'camera' ? <><CameraSection L={L} t={t} />{n === 1 && <MotionSection L={L} />}</> : <>
       <section className="sec">
         <h4>Transform</h4>
         <div className="g2"><AnimField L={L} p="x" t={t} /><AnimField L={L} p="y" t={t} /></div>
@@ -432,6 +472,7 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
         <button type="button" className="btn full" disabled={dis} onClick={ed.centerPivots}><Crosshair size={14} /> Center pivot</button>
         <p className="note">Rotation and scale turn around the pivot (⊕ on the stage): drag it to a joint, e.g. a shoulder. X / Y is where the pivot sits.</p>
       </section>
+      {n === 1 && <MotionSection L={L} />}
       {L.type !== 'group' && <section className="sec">
         <h4>Appearance</h4>
         {L.type !== 'image' && <AnimField L={L} p="fill" t={t} />}

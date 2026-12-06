@@ -4,9 +4,9 @@ import { apply, type Mat } from '../../core/mat';
 import { numAt } from '../../core/props';
 import { drawLayers, drawPlaced, drawSome } from '../../core/render';
 import { strokeOutline } from '../../core/brush';
+import { drawMotion } from './motionPath';
 import { activeCamera, cameraView, cornersOf, placeAll } from '../../core/scene';
 import type { Layer, Pt } from '../../core/types';
-import { clamp } from '../../core/util';
 import { ed, RULER } from '../../state/editor';
 
 const ACC = '#5b8cff';
@@ -240,37 +240,8 @@ function drawBrush(c: CanvasRenderingContext2D) {
 
 function drawOverlay(c: CanvasRenderingContext2D, t: number) {
   const { doc, ui } = ed, L0 = ed.primary();
-  // motion path of the primary layer
-  if (L0 && ed.shown(L0) && (L0.tracks.x || L0.tracks.y)) {
-    const N = clamp(Math.round(doc.duration * doc.fps), 2, 600);
-    c.save();
-    c.setLineDash([3, 4]);
-    c.strokeStyle = 'rgba(91,140,255,.6)';
-    c.lineWidth = 1.5;
-    c.beginPath();
-    for (let i = 0; i <= N; i++) {
-      const tt = (i / N) * doc.duration, p = toScreenM(ed.parentMat(L0, tt), numAt(L0, 'x', tt), numAt(L0, 'y', tt));
-      if (i) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y);
-    }
-    c.stroke();
-    c.setLineDash([]);
-    const times = new Set([...(L0.tracks.x ?? []), ...(L0.tracks.y ?? [])].map((k) => k.t));
-    c.fillStyle = '#f2c14e';
-    c.strokeStyle = '#0b0c0f';
-    c.lineWidth = 1;
-    for (const tt of times) {
-      const p = toScreenM(ed.parentMat(L0, tt), numAt(L0, 'x', tt), numAt(L0, 'y', tt));
-      c.beginPath();
-      c.moveTo(p.x, p.y - 4.5);
-      c.lineTo(p.x + 4.5, p.y);
-      c.lineTo(p.x, p.y + 4.5);
-      c.lineTo(p.x - 4.5, p.y);
-      c.closePath();
-      c.fill();
-      c.stroke();
-    }
-    c.restore();
-  }
+  // motion path of the primary layer (editable when it is the only one selected)
+  if (L0 && ed.shown(L0)) drawMotion(c, L0, ui.tool === 'select' && ui.sel.length === 1 && !ed.isLocked(L0));
   // hover outline
   const hv = ui.hover;
   if (hv && ed.shown(hv) && !ui.sel.includes(hv.id) && doc.layers.includes(hv)) {

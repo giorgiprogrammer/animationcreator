@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { steady, type Sample } from '../../core/brush';
 import { BrushBar } from './BrushBar';
+import { motionHit, type MotionHit } from './motionPath';
 import { geom, pictureRect, pointInPath, pointInStroke, type Bounds } from '../../core/geometry';
 import { apply, applyV, det, ID, inv, scaleOf, type Mat } from '../../core/mat';
 import { mkLayer } from '../../core/model';
@@ -39,7 +40,9 @@ type Drag =
   | { k: 'crop'; L: Layer; Mi: Mat; a0: Pt; pic: Bounds; r0: [number, number, number, number]; h: number; p0: Pt }
   | { k: 'marquee' }
   | { k: 'brush'; end: Sample }
-  | { k: 'erase'; last: Pt };
+  | { k: 'erase'; last: Pt }
+  /** dragging on the motion path; Mi: artboard → the layer's parent space at that key */
+  | { k: 'motion'; L: Layer; h: Exclude<MotionHit, { k: 'trail' }>; Mi: Mat; free: boolean };
 
 /** Pen pressure (a mouse draws at full width). */
 const pressureOf = (e: PointerEvent) => (e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5) : 1);
@@ -236,6 +239,13 @@ export function Stage() {
       });
       ed.setSel([...m.base, ...hits.map((L) => L.id)]);
     };
+    /** The motion path of the only selected layer under screen point `s`. */
+    const motionAt = (s: Pt) => {
+      const L = ed.ui.sel.length === 1 ? ed.primary() : null;
+      if (!L || !ed.shown(L) || ed.isLocked(L) || ed.inCamView()) return null;
+      const h = motionHit(L, s.x, s.y);
+      return h ? { L, h } : null;
+    };
     const penClick = (w: Pt, s: Pt) => {
       const P = (ed.ui.pen ??= { pts: [] });
       if (P.pts.length > 2) {
@@ -321,6 +331,22 @@ export function Stage() {
         if (seg || onStroke || hitLeaf(w.x, w.y) === EL) return ed.selectPathPoint(null);
         ed.exitPathEdit(); // clicked elsewhere: leave point editing and treat it as a normal click
       }
+      const mh = motionAt(s);
+      // a click on the route itself does nothing (a double-click there adds a key)
+      if (mh?.h.k === 'trail') return;
+      if (mh) {
+        const { L: ML, h: H } = mh, next = ed.posKeys(ML).find((k) => k.t > H.t + 1e-4)?.t ?? H.t;
+        ed.begin();
+        ed.dragging = true;
+        if (H.k === 'bend') ed.pairPosKeys(ML);
+        if (H.k === 'key') {
+          // its keys get selected, as in the timeline
+          ed.ui.selKeys = new Set([...(ML.tracks.x ?? []), ...(ML.tracks.y ?? [])].filter((k) => Math.abs(k.t - H.t) < 1e-4).map((k) => k.id));
+          ed.changed();
+        }
+        drag = { k: 'motion', L: ML, h: H as Exclude<MotionHit, { k: 'trail' }>, Mi: inv(ed.parentMat(ML, H.k === 'in' ? next : H.t)) ?? ID, free: e.altKey };
+        return;
+      }
       const h = handleAt(s.x, s.y);
       if (h) {
         const L = ed.selLayers().find((l) => ed.shown(l))!, S = stateAt(L, ed.curT()), PM = ed.parentMat(L);
@@ -379,9 +405,10 @@ export function Stage() {
           return;
         }
         if (ed.ui.tool === 'select' && !space.held) {
-          const h = handleAt(s.x, s.y);
+          const h = handleAt(s.x, s.y), mh = motionAt(s);
           let L: Layer | null = null;
-          if (h) cur = h.k === 'rot' ? 'grab' : h.k === 'pivot' ? 'crosshair' : h.i % 2 ? 'nesw-resize' : 'nwse-resize';
+          if (mh) cur = mh.h.k === 'trail' ? 'copy' : mh.h.k === 'key' ? 'move' : 'pointer';
+          else if (h) cur = h.k === 'rot' ? 'grab' : h.k === 'pivot' ? 'crosshair' : h.i % 2 ? 'nesw-resize' : 'nwse-resize';
           else if ((L = targetAt(w.x, w.y, e.ctrlKey || e.metaKey))) cur = 'move';
           if (L !== ed.ui.hover) { ed.ui.hover = L; ed.redraw(); }
         }
@@ -401,6 +428,11 @@ export function Stage() {
             st.push(steady(st[st.length - 1], d.end, ed.ui.brush.steady));
           }
           ed.redraw();
+          break;
+        }
+        case 'motion': {
+          const q = apply(d.Mi, w.x, w.y);
+          ed.moveMotion(d.L, d.h, [q[0], q[1]], d.free || e.altKey);
           break;
         }
         case 'erase':
@@ -582,6 +614,13 @@ export function Stage() {
         if (vertexAt(EL, s.x, s.y) >= 0) return;
         const seg = segmentAt(EL, s, onPathStroke(EL, w) ? Infinity : 10);
         if (seg) ed.insertPathPoint(seg.i, seg.p);
+        return;
+      }
+      // on the motion path: a ◇ straightens its stretch, the route gets a key
+      const mh = motionAt(s);
+      if (mh) {
+        if (mh.h.k === 'bend') ed.straightenSeg(mh.L, mh.h.t);
+        else if (mh.h.k === 'trail') ed.addPosKey(mh.L, mh.h.t);
         return;
       }
       const leaf = hitLeaf(w.x, w.y);

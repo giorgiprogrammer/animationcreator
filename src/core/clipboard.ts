@@ -24,6 +24,8 @@ export interface KeyItem {
   bz?: Bz;
   /** swap keys: name of the part shown, to find the same part in another group */
   vName?: string;
+  /** x keys: motion path handles */
+  sp?: [number, number, number, number];
 }
 
 export type ClipBody =
@@ -117,6 +119,7 @@ export function parseClip(text: string | null | undefined): Clip | null {
         const item: KeyItem = { l: Math.floor(k.l as number), p: k.p as AnimKey, dt: Math.max(0, k.dt as number), v, ease: P.discrete ? 'hold' : isEase(k.ease) ? k.ease : 'linear' };
         if (Array.isArray(k.bz) && k.bz.length === 4 && k.bz.every(finite)) item.bz = k.bz as Bz;
         if (typeof k.vName === 'string') item.vName = k.vName.slice(0, 60);
+        if (item.p === 'x' && Array.isArray(k.sp) && k.sp.length === 4 && k.sp.every(finite)) item.sp = k.sp as KeyItem['sp'];
         keys.push(item);
       }
       return keys.length ? { ...base, what: 'keys', layers, keys } : null;
