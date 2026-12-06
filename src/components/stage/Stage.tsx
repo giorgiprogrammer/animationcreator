@@ -4,6 +4,7 @@ import { BrushBar } from './BrushBar';
 import { BoneBar } from './BoneBar';
 import { WandBar } from './WandBar';
 import { BucketBar } from './BucketBar';
+import { DropperBar, PalettePanel } from './Palette';
 import { WeightBar } from './WeightBar';
 import type { WeightMode } from '../../core/skin';
 import { boneAt } from './bonesView';
@@ -39,7 +40,8 @@ const TOOL_HINT: Partial<Record<Tool, string>> = {
   star: 'Drag to draw a star · hold Shift to keep it even',
   text: 'Click on the stage to place a text layer',
   brush: 'Draw · Alt + drag erases · strokes collect in one drawing · New frame for frame-by-frame',
-  bucket: 'Click inside a closed area to fill it with the colour · click a fill again to recolour it · Gap closes small gaps in the lines',
+  bucket: 'Click inside a closed area to fill it with the colour · click a fill again to recolour it · Alt+click picks a colour · Gap closes small gaps in the lines',
+  dropper: 'Click anything on the stage to pick its colour (pictures too) · Shift+click gives the colour to the selected layers',
   bone: 'Drag a hand, a foot or a bone: the joints above it bend · drag the body to move the whole character · pinned parts stay put',
   hand: 'Drag to pan · Ctrl + wheel to zoom',
 };
@@ -221,6 +223,7 @@ export function Stage() {
   const editing = useEd(() => ed.ui.editPath !== null);
   const cropping = useEd(() => ed.ui.crop !== null);
   const weighting = useEd(() => ed.ui.weightPic !== null);
+  const palOpen = useEd(() => ed.ui.palOpen);
   const [dropping, setDropping] = useState(false);
 
   // drop pictures (or a scene .json) anywhere on the page; on the stage they land where they are dropped
@@ -354,8 +357,9 @@ export function Stage() {
       if (tool === 'wand') return ed.wandClick(w, e.shiftKey ? 'add' : e.altKey ? 'sub' : 'new');
       if (tool === 'bucket') {
         ed.pauseIfPlaying();
-        return ed.bucketClick(w);
+        return e.altKey ? ed.dropperClick(w) : ed.bucketClick(w);
       }
+      if (tool === 'dropper') return ed.dropperClick(w, e.shiftKey);
       if (tool === 'brush') {
         ed.pauseIfPlaying();
         if (e.altKey || ed.ui.brush.erase) {
@@ -859,12 +863,14 @@ export function Stage() {
   return (
     <section id="stage" ref={wrap} aria-label="Stage">
       <canvas id="cv" ref={cvRef} />
-      {(cropping || editing || TOOL_HINT[tool]) && <div id="hint" className={(tool === 'brush' || tool === 'bucket' || tool === 'bone') && !cropping && !editing ? 'below' : undefined}>{cropping ? CROP_HINT : editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
+      {(cropping || editing || TOOL_HINT[tool]) && <div id="hint" className={(tool === 'brush' || tool === 'bucket' || tool === 'dropper' || tool === 'bone') && !cropping && !editing ? 'below' : undefined}>{cropping ? CROP_HINT : editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
       <div id="hud" ref={hudRef} />
       {tool === 'brush' && <BrushBar />}
       {tool === 'bone' && <BoneBar />}
       {tool === 'wand' && <WandBar />}
       {tool === 'bucket' && <BucketBar />}
+      {tool === 'dropper' && <DropperBar />}
+      {palOpen && (tool === 'brush' || tool === 'bucket' || tool === 'dropper') && <PalettePanel />}
       {weighting && <WeightBar />}
       {dropping && <div id="dropzone">Drop pictures to add them as image layers</div>}
     </section>

@@ -14,7 +14,7 @@ export const TRANSITIONS: TransitionType[] = ['cut', 'fade', 'dissolve'];
 export const TRANSITION_NAME: Record<TransitionType, string> = { cut: 'Cut', fade: 'Fade through black', dissolve: 'Dissolve' };
 
 /** A movie with one scene. */
-export const projectOf = (d: Doc, name = d.name): Project => ({ kind: 'motion-studio-project', version: 1, name: String(name).slice(0, 80), scenes: [d], symbols: [] });
+export const projectOf = (d: Doc, name = d.name): Project => ({ kind: 'motion-studio-project', version: 1, name: String(name).slice(0, 80), scenes: [d], symbols: [], palette: [] });
 
 /** Scenes share the first scene's size and frame rate (and cameras keep the artboard's shape). */
 export function syncScenes(p: Project) {
@@ -29,6 +29,10 @@ export function syncScenes(p: Project) {
 }
 
 /** Validate a saved movie; a file with a single scene (older saves) becomes a one-scene movie. */
+/** A saved palette, checked: hex colours, each once, at most 48. */
+const paletteOf = (v: unknown): string[] =>
+  Array.isArray(v) ? [...new Set(v.filter(isHex).map((c) => c.toLowerCase()))].slice(0, 48) : [];
+
 export function normalizeProject(input: unknown): Project {
   const d = input as Record<string, unknown> | null;
   if (d && typeof d === 'object' && Array.isArray(d.scenes)) {
@@ -48,7 +52,7 @@ export function normalizeProject(input: unknown): Project {
         symbols.push({ ...S, duration: num(D, 4), id, ox: num(+(s.ox as number) || 0, 2), oy: num(+(s.oy as number) || 0, 2) });
       } catch { /* skip a broken symbol */ }
     }
-    return syncScenes({ kind: 'motion-studio-project', version: 1, name: String(d.name || scenes[0].name).slice(0, 80), scenes, symbols });
+    return syncScenes({ kind: 'motion-studio-project', version: 1, name: String(d.name || scenes[0].name).slice(0, 80), scenes, symbols, palette: paletteOf(d.palette) });
   }
   return projectOf(normalize(input));
 }

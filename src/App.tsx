@@ -8,6 +8,7 @@ import { Stage } from './components/stage/Stage';
 import { Timeline } from './components/timeline/Timeline';
 import { Toast } from './components/Toast';
 import { Toolbar } from './components/Toolbar';
+import { PaletteList } from './components/stage/Palette';
 import { useKeyboard } from './hooks/useKeyboard';
 import { ed } from './state/editor';
 import { useEd } from './state/hooks';
@@ -33,6 +34,7 @@ export default function App() {
   return (
     <div id="app" className={(showLayers ? '' : 'hide-layers ') + (showInsp ? '' : 'hide-insp')}>
       <Toolbar />
+      <PaletteList />
       <main id="main">
         {showLayers && <LayersPanel />}
         <Stage />

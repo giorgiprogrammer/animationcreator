@@ -170,6 +170,8 @@ export interface Project {
   scenes: Doc[];
   /** reusable drawings / animations; scenes show them through 'symbol' layers */
   symbols: SymbolDef[];
+  /** the movie's own colours, kept for reuse (hex) */
+  palette: string[];
 }
 
 /**

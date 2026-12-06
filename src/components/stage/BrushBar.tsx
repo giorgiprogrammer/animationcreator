@@ -1,6 +1,7 @@
 import { Brush, CopyPlus, Eraser, Ghost, PenLine } from 'lucide-react';
 import { ed } from '../../state/editor';
 import { useVersion } from '../../state/hooks';
+import { ColorTools } from './Palette';
 
 /** Options for the brush tool, floating over the stage. */
 export function BrushBar() {
@@ -18,7 +19,7 @@ export function BrushBar() {
           <button className={B.eraseMode === 'whole' ? 'on' : ''} aria-pressed={B.eraseMode === 'whole'} onClick={() => ed.setBrush({ eraseMode: 'whole' })} title="Remove every whole line the eraser touches (any path, pen lines too)">Whole</button>
         </div>
       )}
-      {!B.erase && <input type="color" value={B.color} onChange={(e) => ed.setBrush({ color: e.target.value })} aria-label="Brush colour" title="Brush colour" />}
+      {!B.erase && <ColorTools label="Brush colour" />}
       <label className="bb-size" title="Brush size ([ and ] with Shift)">
         <input type="range" min={1} max={80} step={0.5} value={B.size} onChange={(e) => ed.setBrush({ size: +e.target.value })} aria-label="Brush size" />
         <span>{B.size}</span>

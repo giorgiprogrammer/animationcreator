@@ -120,7 +120,7 @@ export function ColorField({ label, value, onChange, disabled, after }: { label:
     <div className="fw">
       <span className="cap">{label}</span>
       <div className="fld">
-        <input ref={colorRef} type="color" value={v} disabled={disabled} aria-label={`${label} colour`}
+        <input ref={colorRef} type="color" list="ms-palette" value={v} disabled={disabled} aria-label={`${label} colour`}
           onChange={(e) => { ed.begin(); onChange(e.target.value.toLowerCase()); }} onBlur={() => ed.end()} />
         <input type="text" className="hex" maxLength={7} spellCheck={false} disabled={disabled} aria-label={`${label} hex`}
           value={draft ?? v}

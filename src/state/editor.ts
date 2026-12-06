@@ -3,6 +3,7 @@ import { transOf } from '../core/program';
 import { strokeOutline, type Sample } from '../core/brush';
 import { onAssetChange, getAsset } from '../core/assets';
 import { fillRegion } from '../core/fill';
+import { drawPlaced } from '../core/render';
 import { capsule, cutShape } from '../core/vecErase';
 import { bucketRegion, signedArea } from '../core/bucket';
 import { growMask, maskCount, maskOutline, pixelsOf, shownMask, solidPiece, wandSelect, type Mask } from '../core/wand';
@@ -25,7 +26,7 @@ import type { Cut, SkinBone, AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, 
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
-export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'wand' | 'brush' | 'bucket' | 'bone' | 'hand';
+export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'wand' | 'brush' | 'bucket' | 'dropper' | 'bone' | 'hand';
 /** Magic wand options: how alike pixels must be (0–100), only connected ones, and how far the outline grows (px). */
 export interface WandOpts { tol: number; contiguous: boolean; grow: number }
 /** A pinned part held at a point while the body above it moves. */
@@ -72,6 +73,12 @@ export interface UIState {
   wand: WandOpts;
   /** paint bucket: gaps in the lines up to this many screen pixels are closed (0: none) */
   bucketGap: number;
+  /** the eyedropper was opened from this tool and goes back to it after one pick */
+  dropBack: Tool | null;
+  /** colours used lately (newest first) */
+  recent: string[];
+  /** the colours panel under the brush / bucket bar is open */
+  palOpen: boolean;
   /** the Help window: the topic shown (null = closed); the guided tour: the step lit up; the guide's language */
   help: string | null;
   tour: { i: number; back: string | null } | null;
@@ -184,7 +191,7 @@ class Editor {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
       pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, help: null, tour: null, helpLang: helpLang(), weightPic: null, weightCol: 0, wpaint: { mode: 'add', size: 60, strength: 0.5 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
-      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, eraseMode: 'cut', steady: 0.45, hold: 2 }, bucketGap: 3, stroke: null, drawTarget: null,
+      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, eraseMode: 'cut', steady: 0.45, hold: 2 }, bucketGap: 3, dropBack: null, recent: [], palOpen: false, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
       bones: { chain: 2, mode: 'pose' }, boneDraw: null, ikHover: null,
     };
@@ -2351,6 +2358,7 @@ class Editor {
       }, `Stroke ${kidsOf(this.doc, G.id).length + 1}`);
       this.insertTop(L, G);
     });
+    this.useColor(B.color);
     if (G && !this.ui.sel.includes((G as Layer).id)) this.setSel([(G as Layer).id]);
   };
   /** Eraser: remove the strokes (path layers) under world point (x, y). Call inside begin/end. */
@@ -2368,6 +2376,122 @@ class Editor {
     this.pruneSel();
     this.changed();
     return true;
+  };
+  /* ---------- colours: eyedropper, palette ---------- */
+  /** Remember `c` among the colours used lately. */
+  useColor = (c: string) => {
+    if (!isHex(c)) return;
+    c = c.toLowerCase();
+    this.ui.recent = [c, ...this.ui.recent.filter((x) => x !== c)].slice(0, 12);
+  };
+  /** The colour the movie shows at world point w (pictures too), over the scene background. */
+  colorAt = (w: Pt): string => {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 1;
+    const c = cv.getContext('2d', { willReadFrequently: true })!, z = this.ui.zoom;
+    c.fillStyle = this.doc.background;
+    c.fillRect(0, 0, 1, 1);
+    // one screen pixel's worth, centred on w
+    c.setTransform(z, 0, 0, z, 0.5 - w.x * z, 0.5 - w.y * z);
+    const pl = placeAll(this.doc, this.curT(), this.swapPreview());
+    for (let i = this.doc.layers.length - 1; i >= 0; i--) {
+      const p = pl.get(this.doc.layers[i].id)!;
+      if (p.visible) drawPlaced(c, p);
+    }
+    const d = c.getImageData(0, 0, 1, 1).data;
+    return '#' + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('');
+  };
+  /** Layers a colour can be given to: shapes, lines, text. */
+  private colourable = (L: Layer) => !L.locked && L.type !== 'group' && L.type !== 'camera' && L.type !== 'image' && L.type !== 'symbol';
+  /**
+   * Eyedropper: the colour at w becomes the brush (and bucket) colour. With `toSel`, it fills the
+   * selected layers instead.
+   */
+  dropperClick = (w: Pt, toSel = false) => {
+    const c = this.colorAt(w);
+    if (toSel) {
+      const Ls = this.selLayers().filter(this.colourable);
+      if (!Ls.length) return this.toast('Shift+click gives the colour to the selected layers: select a shape or a stroke first');
+      this.act(() => { for (const L of Ls) this.setProp(L, 'fill', c); });
+      this.useColor(c);
+      return this.toast(`${c} given to ${Ls.length} layer${Ls.length > 1 ? 's' : ''}`);
+    }
+    this.useColor(c);
+    this.setBrush({ color: c });
+    this.toast(`Picked ${c}`);
+    const back = this.ui.dropBack;
+    if (back) this.setTool(back);
+  };
+  /** The eyedropper for one pick, then back to the tool in use. */
+  startDropper = () => {
+    const back = this.ui.tool === 'dropper' ? null : this.ui.tool;
+    this.setTool('dropper');
+    this.ui.dropBack = back;
+  };
+  /** Make `c` the colour to draw and fill with. */
+  pickColor = (c: string) => {
+    if (!isHex(c)) return;
+    this.setBrush({ color: c });
+    // a colour picked from the palette is meant for drawing: the eraser gives way to the brush
+    if (this.ui.brush.erase) this.setBrush({ erase: false });
+  };
+  togglePalette = () => {
+    this.ui.palOpen = !this.ui.palOpen;
+    this.changed();
+  };
+  paletteAdd = (c = this.ui.brush.color) => {
+    if (!isHex(c)) return;
+    c = c.toLowerCase();
+    const P = this.project.palette;
+    if (P.includes(c)) return this.toast('That colour is in the palette already');
+    if (P.length >= 48) return this.toast('The palette is full (48 colours): take some out first');
+    this.act(() => { P.push(c); });
+  };
+  paletteRemove = (c: string) => this.act(() => { this.project.palette = this.project.palette.filter((x) => x !== c); });
+  /** Every colour of the scene into the palette. */
+  paletteAddScene = () => {
+    const add = this.sceneColors().filter((c) => !this.project.palette.includes(c));
+    if (!add.length) return this.toast('The palette has every colour of this scene already');
+    const room = 48 - this.project.palette.length;
+    this.act(() => { this.project.palette.push(...add.slice(0, room)); });
+    this.toast(`${Math.min(room, add.length)} colour${add.length > 1 ? 's' : ''} added to the palette${add.length > room ? ' (it is full now)' : ''}`);
+  };
+  /** The colours the scene's shapes, lines and text use (fills, animated ones too, and outlines), most used first. */
+  sceneColors = (doc: Doc = this.doc): string[] => {
+    const n = new Map<string, number>(), see = (c: unknown) => { if (isHex(c)) n.set(c.toLowerCase(), (n.get(c.toLowerCase()) ?? 0) + 1); };
+    for (const L of doc.layers) {
+      if (L.type === 'group' || L.type === 'camera' || L.type === 'image' || L.type === 'symbol') continue;
+      see(L.props.fill);
+      for (const k of L.tracks.fill ?? []) see(k.v);
+      if (L.props.strokeWidth > 0) see(L.props.stroke);
+    }
+    return [...n].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 32);
+  };
+  /** Everywhere colour `from` is used (fills, their keys, outlines), `to` instead: in this scene, or the whole movie (scenes and symbols). */
+  replaceColor = (from: string, to: string, movie = false) => {
+    from = from.toLowerCase();
+    to = to.toLowerCase();
+    if (!isHex(from) || !isHex(to)) return;
+    if (from === to) return this.toast('Pick the new colour first (with the colour box or the eyedropper), then replace');
+    const docs = movie ? [...this.project.scenes, ...this.project.symbols] : [this.doc];
+    let n = 0, locked = 0;
+    this.act(() => {
+      for (const d of docs)
+        for (const L of d.layers) {
+          if (L.type === 'group' || L.type === 'camera' || L.type === 'image' || L.type === 'symbol') continue;
+          const uses = L.props.fill.toLowerCase() === from || (L.props.strokeWidth > 0 && L.props.stroke.toLowerCase() === from) || (L.tracks.fill ?? []).some((k) => String(k.v).toLowerCase() === from);
+          if (!uses) continue;
+          if (lockedIn(d, L)) { locked++; continue; }
+          if (L.props.fill.toLowerCase() === from) L.props.fill = to;
+          if (L.props.stroke.toLowerCase() === from) L.props.stroke = to;
+          for (const k of L.tracks.fill ?? []) if (String(k.v).toLowerCase() === from) k.v = to;
+          n++;
+        }
+      const i = this.project.palette.indexOf(from);
+      if (i >= 0 && !this.project.palette.includes(to)) this.project.palette[i] = to;
+    });
+    this.useColor(to);
+    this.toast(n ? `${from} → ${to} in ${n} layer${n > 1 ? 's' : ''}${movie ? ' (whole movie)' : ''}${locked ? ` · ${locked} locked left as they are` : ''}` : locked ? 'Only locked layers use that colour: unlock them first' : 'Nothing uses that colour');
   };
   /** Can the cutting eraser take bites out of `L`? Filled outlines without a line round them: brush strokes, fills. */
   private cuttable = (L: Layer) => L.type === 'path' && L.props.closed && !L.props.smooth && L.props.strokeWidth <= 0 && L.props.pts.length >= 3;
@@ -2520,6 +2644,7 @@ class Editor {
       this.doc.layers.splice(at.i, 0, L);
       made = L;
     });
+    if (made) this.useColor(color);
     if (made) this.toast(r.holes.length ? `Filled · ${r.holes.length} hole${r.holes.length > 1 ? 's' : ''} left for what is inside` : 'Filled');
   };
   /**
@@ -2679,6 +2804,7 @@ class Editor {
   setTool = (t: Tool) => {
     if (this.ui.tool === 'pen' && t !== 'pen' && this.ui.pen) this.finishPen(false);
     if (t !== 'bone' && this.ui.boneDraw) this.finishBones();
+    if (t !== 'dropper') this.ui.dropBack = null;
     if (t !== 'select') this.ui.editPath = this.ui.editPt = this.ui.crop = this.ui.editMesh = this.ui.weightPic = null;
     this.ui.tool = t;
     this.changed();
