@@ -69,5 +69,12 @@ export function characterDoc(): Doc {
 
   add('rect', 'Floor', { x: 480, y: 470, w: 820, h: 6, radius: 3, fill: '#262b36' });
 
+  // the camera pushes in on the face while he talks, then pulls back out
+  const cam = mkLayer('camera', { x: 480, y: 270, w: 960, h: 540 }, 'Camera');
+  cam.tracks.x = [K(0, 480), K(0.8, 480), K(1.5, 505), K(2.8, 515), K(3.5, 480)];
+  cam.tracks.y = [K(0, 270), K(0.8, 270), K(1.5, 215), K(2.8, 215), K(3.5, 270)];
+  cam.tracks.scaleX = [K(0, 1), K(0.8, 1), K(1.5, 0.6), K(2.8, 0.6), K(3.5, 1)];
+  layers.unshift(cam);
+
   return { version: 1, name: 'Waving character', width: 960, height: 540, background: '#11141a', duration: 4, fps: 30, loop: true, layers, audio: [] };
 }

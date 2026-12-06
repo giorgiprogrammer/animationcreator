@@ -5,7 +5,7 @@ import { audioSig, audioTime, bufferFor, playAudio, scrubAudio, setMuted, source
 import { frameLoudness, shapeFrames } from '../core/lipsync';
 import { cropOf, pictureRect, type Bounds } from '../core/geometry';
 import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, type Mat } from '../core/mat';
-import { ancestors, boundsOf, descendants, flatten, kidsOf, lockedIn, orderLayers, parentMat, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
+import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, lockedIn, orderLayers, parentMat, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
 import { animProps, EFFECT_KEYS, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
 import type { AnimKey, Asset, AudioClip, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
@@ -42,6 +42,8 @@ export interface UIState {
   clip: string | null;
   /** silence the editor's sound (exports keep it) */
   mute: boolean;
+  /** the stage shows the shot through the camera (as exported); editing on the stage pauses */
+  camView: boolean;
   hover: Layer | null;
   marquee: { a: Pt; b: Pt; base: string[]; scope: string | null } | null;
   mouse: Pt | null;
@@ -98,7 +100,7 @@ class Editor {
     this.ui = {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
-      pen: null, editPath: null, editPt: null, crop: null, clip: null, mute: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, toast: null,
+      pen: null, editPath: null, editPt: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, toast: null,
     };
   }
 
@@ -487,6 +489,10 @@ class Editor {
     else if (key === 'loop') d.loop = !!v;
     else if (key === 'name') d.name = String(v).slice(0, 80);
     else if (key === 'background' && isHex(v)) d.background = v;
+    // a camera frame always has the artboard's shape
+    if (key === 'width' || key === 'height') {
+      for (const L of d.layers) if (L.type === 'camera') { L.props.w = d.width; L.props.h = d.height; }
+    }
     this.changed();
     this.checkFrame(true);
   };
@@ -991,6 +997,38 @@ class Editor {
     });
     this.ui.expanded.add(G.id);
     this.toast(`Lip sync: ${n} mouth change${n === 1 ? '' : 's'} from ${num(t0, 2)}s to ${num(tEnd, 2)}s · play it, then fix any frame with [ ] and ◆`);
+  };
+
+  /* ---------- camera ---------- */
+  /** True while the stage shows the camera's shot. */
+  inCamView = () => this.ui.camView && !!activeCamera(this.doc);
+  /** Add the scene's camera (or select the one it has). */
+  addCamera = () => {
+    const ex = this.doc.layers.find((l) => l.type === 'camera');
+    if (ex) {
+      this.setSel([ex.id]);
+      return this.toast('The scene already has a camera: it is selected');
+    }
+    const W = this.doc.width, H = this.doc.height;
+    const L = mkLayer('camera', { x: W / 2, y: H / 2, w: W, h: H }, 'Camera');
+    this.act(() => this.addLayer(L));
+    this.toast('Camera added · drag its frame to pan, its corners to zoom, key it like any layer · C shows the shot');
+  };
+  toggleCamView = () => {
+    if (!this.ui.camView && !activeCamera(this.doc)) return this.toast('Add a camera first (camera button in the toolbar)');
+    this.ui.camView = !this.ui.camView;
+    this.changed();
+    this.toast(this.ui.camView ? 'Camera view: this is what the video shows · press C to edit again' : 'Editing view');
+  };
+  /** Back to the whole artboard (writes keys where the camera is animated). */
+  resetCamera = (L: Layer) => {
+    if (L.type !== 'camera' || this.isLocked(L)) return;
+    this.act(() => {
+      this.setProp(L, 'x', this.doc.width / 2);
+      this.setProp(L, 'y', this.doc.height / 2);
+      this.setProp(L, 'scaleX', 1);
+      this.setProp(L, 'rotation', 0);
+    });
   };
 
   /* ---------- whole document ---------- */

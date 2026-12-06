@@ -106,6 +106,7 @@ export function useKeyboard() {
       if (k === 'k') return ed.keySelected();
       if (k === 'l') return ed.act(() => ed.setDocProp('loop', !ed.doc.loop));
       if (k === 'm' && ed.doc.audio.length) return ed.toggleMute();
+      if (k === 'c' && !e.shiftKey) return ed.toggleCamView();
     };
     const up = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || !space.held) return;

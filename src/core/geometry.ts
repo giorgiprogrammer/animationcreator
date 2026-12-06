@@ -69,6 +69,12 @@ export function geom(L: Layer): { path: Path2D; b: Bounds } {
     }
     case 'group':
       return { path: new Path2D(), b: { x: 0, y: 0, w: 0, h: 0 } };
+    case 'camera': {
+      // the frame the camera sees (artboard-sized); scaling it down zooms in
+      const path = new Path2D();
+      path.rect(-P.w / 2, -P.h / 2, P.w, P.h);
+      return { path, b: { x: -P.w / 2, y: -P.h / 2, w: P.w, h: P.h } };
+    }
     case 'path': {
       const path = new Path2D(pathD(P.pts, P.closed, P.smooth));
       if (!P.pts.length) return { path, b: { x: 0, y: 0, w: 0, h: 0 } };

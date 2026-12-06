@@ -47,6 +47,11 @@ function hitLeaf(wx: number, wy: number): Layer | null {
     const p = pl.get(L.id)!, Mi = p.visible && !p.locked ? inv(p.M) : null;
     if (!Mi) continue;
     const [lx, ly] = apply(Mi, wx, wy), g = geom(L);
+    // the camera is picked by its frame only, so what it films stays clickable
+    if (L.type === 'camera') {
+      if (pointInStroke(g.path, lx, ly, 12 / ed.ui.zoom / Math.max(scaleOf(p.M), 0.01))) return L;
+      continue;
+    }
     if (L.type === 'path' && !L.props.closed) {
       if (pointInStroke(g.path, lx, ly, Math.max(L.props.strokeWidth, 10 / ed.ui.zoom / Math.max(scaleOf(p.M), 0.01)))) return L;
     } else if (pointInPath(g.path, lx, ly)) return L;
@@ -245,6 +250,7 @@ export function Stage() {
         return;
       }
       if (e.button !== 0) return;
+      if (ed.inCamView()) return ed.toast('Camera view shows the finished shot · press C (or the camera view button) to edit');
       cv.setPointerCapture(e.pointerId);
       const tool = ed.ui.tool;
       if (tool === 'pen') return penClick(w, s);
@@ -402,13 +408,16 @@ export function Stage() {
           const cx = [b.x, b.x + b.w, b.x + b.w, b.x][d.i] - d.L.props.ax, cy = [b.y, b.y, b.y + b.h, b.y + b.h][d.i] - d.L.props.ay;
           let sx = Math.abs(cx) > 1e-6 ? lx / cx : S0.scaleX, sy = Math.abs(cy) > 1e-6 ? ly / cy : S0.scaleY;
           // pictures keep their proportions unless Shift is held; shapes the other way round
-          if (e.shiftKey !== (d.L.type === 'image')) {
+          if (d.L.type === 'camera' || e.shiftKey !== (d.L.type === 'image')) {
             const kx = sx / (S0.scaleX || 1e-6), ky = sy / (S0.scaleY || 1e-6), k = Math.abs(kx) > Math.abs(ky) ? kx : ky;
             sx = S0.scaleX * k;
             sy = S0.scaleY * k;
           }
-          ed.setProp(d.L, 'scaleX', num(sx, 3));
-          ed.setProp(d.L, 'scaleY', num(sy, 3));
+          if (d.L.type === 'camera') ed.setProp(d.L, 'scaleX', num(Math.max(0.02, Math.abs(sx)), 4));
+          else {
+            ed.setProp(d.L, 'scaleX', num(sx, 3));
+            ed.setProp(d.L, 'scaleY', num(sy, 3));
+          }
           ed.changed();
           break;
         }
@@ -515,7 +524,7 @@ export function Stage() {
         if (P.pts.length >= 2) { ed.finishPen(false); ed.setTool('select'); }
         return;
       }
-      if (ed.ui.tool !== 'select' || e.shiftKey) return;
+      if (ed.ui.tool !== 'select' || e.shiftKey || ed.inCamView()) return;
       if (ed.cropLayer()) return ed.exitCrop();
       const EL = ed.editPathLayer();
       if (EL) {

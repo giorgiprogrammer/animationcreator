@@ -1,5 +1,5 @@
 import {
-  Download, FilePlus, ImagePlus, Music, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
+  Download, FilePlus, ImagePlus, MonitorPlay, Music, Video, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
   SlidersHorizontal, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -85,11 +85,16 @@ export function Toolbar() {
         <button className="ib" title="Import image (I) · or drop / paste pictures on the stage" aria-label="Import image" onClick={importImages}>
           <ImagePlus size={16} />
         </button>
+        <button className="ib" title="Camera: pan, zoom, rotate and shake the shot" aria-label="Add camera" onClick={ed.addCamera}>
+          <Video size={16} />
+        </button>
       </div>
       <div className="sep" />
       <button className="ib" disabled={!ed.canUndo} onClick={ed.undo} title="Undo (Ctrl+Z)" aria-label="Undo"><Undo2 size={16} /></button>
       <button className="ib" disabled={!ed.canRedo} onClick={ed.redo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><Redo2 size={16} /></button>
       <div className="grow" />
+      <button className={'ib' + (ed.inCamView() ? ' on' : '')} onClick={ed.toggleCamView} title="Camera view (C): see the shot as it will be exported"
+        aria-label="Camera view" aria-pressed={ed.inCamView()}><MonitorPlay size={16} /></button>
       <button className={'ib' + (ui.grid ? ' on' : '')} onClick={() => ed.toggle('grid')} title="Toggle grid (G)" aria-label="Toggle grid" aria-pressed={ui.grid}><Grid3x3 size={16} /></button>
       <button className={'ib' + (ui.rulers ? ' on' : '')} onClick={() => ed.toggle('rulers')} title="Toggle rulers (Shift+R)" aria-label="Toggle rulers" aria-pressed={ui.rulers}><Ruler size={16} /></button>
       <div className="sep" />

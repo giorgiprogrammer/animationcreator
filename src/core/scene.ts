@@ -1,5 +1,5 @@
 import { geom, type Bounds } from './geometry';
-import { apply, ID, localMat, mul, scaleOf, type Mat } from './mat';
+import { apply, ID, inv, localMat, mul, scaleOf, translate, type Mat } from './mat';
 import { stateAt, valueAt } from './props';
 import type { Doc, Layer, LayerState, Pt2 } from './types';
 import { clamp } from './util';
@@ -109,7 +109,32 @@ export const shownIn = (doc: Doc, L: Layer, t?: number, ov?: SwapOverride) =>
 /** Locked when it or any group around it is locked. */
 export const lockedIn = (doc: Doc, L: Layer) => L.locked || ancestors(doc, L).some((g) => g.locked);
 
-export const layerMat = (L: Layer, t: number) => localMat(stateAt(L, t), L.props.ax, L.props.ay);
+/* ---------- camera ---------- */
+
+/** Smooth, repeatable wobble in -1…1 (the same in the editor and every export). */
+const wob = (t: number, s: number) =>
+  (Math.sin(t * 2 * Math.PI + s) + 0.6 * Math.sin(t * 4.62 * Math.PI + s * 1.7) + 0.35 * Math.sin(t * 8.14 * Math.PI + s * 2.9)) / 1.95;
+
+/** A camera's state with its shake added; its zoom is always uniform (scale X). */
+export function camState(L: Layer, S: LayerState, t: number): LayerState {
+  if (L.type !== 'camera') return S;
+  const a = Math.max(0, S.shake), u = t * Math.max(0.1, L.props.shakeSpeed) * 0.5;
+  if (a <= 0) return { ...S, scaleY: S.scaleX };
+  return { ...S, x: S.x + a * wob(u, 0.3), y: S.y + a * wob(u, 2.1), rotation: S.rotation + a * 0.04 * wob(u, 4.4), scaleY: S.scaleX };
+}
+
+export const layerMat = (L: Layer, t: number) => localMat(camState(L, stateAt(L, t), t), L.props.ax, L.props.ay);
+
+/** The camera that films the scene: the top-most visible camera layer. */
+export const activeCamera = (doc: Doc) => doc.layers.find((l) => l.type === 'camera' && shownIn(doc, l));
+
+/** Artboard → output transform at time `t` (identity when there is no camera). */
+export function cameraView(doc: Doc, t: number): Mat {
+  const C = activeCamera(doc);
+  if (!C) return ID;
+  const Mi = inv(worldMat(doc, C, t));
+  return Mi ? mul(translate(doc.width / 2, doc.height / 2), Mi) : ID;
+}
 
 /** Transform from the parent group's space to the artboard. */
 export function parentMat(doc: Doc, L: Layer, t: number): Mat {
@@ -164,7 +189,7 @@ export interface Placed {
 export function placeAll(doc: Doc, t: number, ov?: SwapOverride): Map<string, Placed> {
   const out = new Map<string, Placed>(), shows = new Map<string, string | null>();
   for (const L of doc.layers) {
-    const par = L.parent ? out.get(L.parent) : undefined, S = stateAt(L, t);
+    const par = L.parent ? out.get(L.parent) : undefined, S = camState(L, stateAt(L, t), t);
     if (L.type === 'group') shows.set(L.id, shownChild(doc, L, t, ov));
     const pick = L.parent ? shows.get(L.parent) : null;
     const M = mul(par ? par.M : ID, localMat(S, L.props.ax, L.props.ay));

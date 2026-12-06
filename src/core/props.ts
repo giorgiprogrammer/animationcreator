@@ -30,6 +30,7 @@ export const PROPS: PropDef[] = [
   { k: 'saturate', label: 'Saturation', step: 1, mult: 100, dec: 0, unit: '%', min: 0, max: 5 },
   { k: 'hue', label: 'Hue', step: 1, dec: 0, unit: '°' },
   { k: 'swap', label: 'Show', step: 1, dec: 0, discrete: true },
+  { k: 'shake', label: 'Shake', step: 0.5, dec: 1, unit: 'px', min: 0, max: 200 },
 ];
 
 export const EFFECT_KEYS = ['blur', 'brightness', 'contrast', 'saturate', 'hue'] as const;
@@ -84,6 +85,7 @@ export const stateAt = (L: Layer, t: number): LayerState => ({
   contrast: numAt(L, 'contrast', t),
   saturate: numAt(L, 'saturate', t),
   hue: numAt(L, 'hue', t),
+  shake: numAt(L, 'shake', t),
 });
 
 /** CSS / canvas filter for the effect values; `blurK` converts blur from layer units to the target's pixels. */

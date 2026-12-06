@@ -4,7 +4,7 @@ import { EASE_LABEL } from '../../core/easing';
 import { animProps, fmtVal, PMAP, valueAt } from '../../core/props';
 import { drawWave } from '../../core/audio';
 import { ancestors } from '../../core/scene';
-import type { AnimKey, AudioClip, Layer } from '../../core/types';
+import type { AnimKey, AudioClip, Layer, PropValue } from '../../core/types';
 import { clamp, num } from '../../core/util';
 import { ed } from '../../state/editor';
 import { useFrameTime, useVersion } from '../../state/hooks';
@@ -50,10 +50,13 @@ function drawRuler(c: HTMLCanvasElement, box: HTMLElement) {
 
 /** Value readout in a property row label. */
 const nameOf = (id: string) => ed.byId(id)?.name;
+const isZoom = (L: Layer, p: AnimKey) => L.type === 'camera' && p === 'scaleX';
+const propLabel = (L: Layer, p: AnimKey) => (isZoom(L, p) ? 'Zoom' : PMAP[p].label);
+const fmtProp = (L: Layer, p: AnimKey, v: PropValue) => (isZoom(L, p) ? Math.round(100 / Math.max(1e-6, Math.abs(+v))) + '%' : fmtVal(p, v, nameOf));
 
 function PropValue({ L, p }: { L: Layer; p: AnimKey }) {
-  const t = useFrameTime();
-  return <span className="tv" title={fmtVal(p, valueAt(L, p, t), nameOf)}>{fmtVal(p, valueAt(L, p, t), nameOf)}</span>;
+  const t = useFrameTime(), s = fmtProp(L, p, valueAt(L, p, t));
+  return <span className="tv" title={s}>{s}</span>;
 }
 
 /** Waveform of the visible part [t0, t1] of a clip. */
@@ -321,7 +324,7 @@ export function Timeline() {
                   const tr = L.tracks[p]!;
                   return (
                     <div key={p} className={'tr prop' + (hid ? ' hid' : '')} data-l={L.id} data-p={p}>
-                      <div className="tl-lab" style={{ paddingLeft: 32 + depth * 12 }}><span>{PMAP[p].label}</span><PropValue L={L} p={p} /><KeyButton L={L} p={p} compact /></div>
+                      <div className="tl-lab" style={{ paddingLeft: 32 + depth * 12 }}><span>{propLabel(L, p)}</span><PropValue L={L} p={p} /><KeyButton L={L} p={p} compact /></div>
                       <div className="tl-trk"><div className="in">
                         {tr.slice(0, -1).map((a, i) => {
                           const b = tr[i + 1];
@@ -330,7 +333,7 @@ export function Timeline() {
                         })}
                         {tr.map((k) => (
                           <i key={k.id} className={`kd e-${k.ease}` + (ui.selKeys.has(k.id) ? ' on' : '')} data-k={k.id} style={{ left: pct(k.t) }}
-                            title={`${PMAP[p].label} · frame ${num(k.t * doc.fps, 1)} · ${fmtVal(p, k.v, nameOf)} · ${EASE_LABEL[k.ease]}`} />
+                            title={`${propLabel(L, p)} · frame ${num(k.t * doc.fps, 1)} · ${fmtProp(L, p, k.v)} · ${EASE_LABEL[k.ease]}`} />
                         ))}
                       </div></div>
                     </div>

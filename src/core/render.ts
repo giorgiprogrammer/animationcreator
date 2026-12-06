@@ -1,12 +1,12 @@
 import { imageFor } from './assets';
 import { cropOf, fontOf, geom } from './geometry';
 import { filterCss } from './props';
-import { placeAll, type Placed, type SwapOverride } from './scene';
+import { cameraView, placeAll, type Placed, type SwapOverride } from './scene';
 import type { Doc, Layer, LayerState } from './types';
 
 /** Draw one placed layer with its world transform, inherited opacity and effects. */
 export function drawPlaced(c: CanvasRenderingContext2D, p: Placed) {
-  if (p.L.type === 'group') return;
+  if (p.L.type === 'group' || p.L.type === 'camera') return;
   const m = c.getTransform(), k0 = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
   c.save();
   c.transform(...p.M);
@@ -87,9 +87,12 @@ function drawImageLayer(c: CanvasRenderingContext2D, L: Layer) {
   }
 }
 
-/** Draw the whole artboard at time `t` in artboard coordinates. */
+/** Draw the finished frame at time `t` (through the camera, if the scene has one) in output coordinates. */
 export function renderScene(c: CanvasRenderingContext2D, doc: Doc, t: number) {
   c.fillStyle = doc.background;
   c.fillRect(0, 0, doc.width, doc.height);
+  c.save();
+  c.transform(...cameraView(doc, t));
   drawLayers(c, doc, t);
+  c.restore();
 }

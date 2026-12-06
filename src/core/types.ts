@@ -1,11 +1,13 @@
-export type LayerType = 'rect' | 'ellipse' | 'star' | 'text' | 'path' | 'image' | 'group';
+export type LayerType = 'rect' | 'ellipse' | 'star' | 'text' | 'path' | 'image' | 'group' | 'camera';
 export type Ease = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'bezier' | 'hold';
 export type Bz = [number, number, number, number];
 export type AnimKey =
   | 'x' | 'y' | 'rotation' | 'scaleX' | 'scaleY' | 'opacity' | 'fill'
   | 'blur' | 'brightness' | 'contrast' | 'saturate' | 'hue'
   /** swap groups: id of the child shown (stepped, never blended) */
-  | 'swap';
+  | 'swap'
+  /** camera: shake strength in px */
+  | 'shake';
 export type PropValue = number | string;
 export type Fps = 24 | 30 | 60;
 export type Pt2 = [number, number];
@@ -59,6 +61,9 @@ export interface LayerProps {
   swapMode: boolean;
   /** swap groups: id of the child shown; '' = the top one */
   swap: string;
+  /** camera: shake strength (px, animatable) and how fast it shakes (1–30) */
+  shake: number;
+  shakeSpeed: number;
   /** effects (any layer), animatable */
   blur: number;
   brightness: number;
@@ -127,6 +132,7 @@ export interface LayerState {
   contrast: number;
   saturate: number;
   hue: number;
+  shake: number;
 }
 
 /** An imported picture or sound. Kept outside the document (IndexedDB) and bundled into saved JSON files. */

@@ -4,8 +4,8 @@ import { orderLayers } from './scene';
 import type { Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
 import { clamp, isHex, uid } from './util';
 
-export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path', 'image', 'group'];
-export const TYPE_NAME: Record<LayerType, string> = { rect: 'Rectangle', ellipse: 'Ellipse', star: 'Star', text: 'Text', path: 'Path', image: 'Image', group: 'Group' };
+export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path', 'image', 'group', 'camera'];
+export const TYPE_NAME: Record<LayerType, string> = { rect: 'Rectangle', ellipse: 'Ellipse', star: 'Star', text: 'Text', path: 'Path', image: 'Image', group: 'Group', camera: 'Camera' };
 export const PALETTE = ['#5b8cff', '#ff6b6b', '#f2c14e', '#3ddc97', '#b06bff', '#ff9f5b', '#4fd1e8'];
 export const FPS_OPTIONS: Fps[] = [24, 30, 60];
 
@@ -17,13 +17,14 @@ export function baseProps(type: LayerType): LayerProps {
     text: 'Text', fontSize: 48, fontWeight: 700, fontFamily: 'Inter',
     pts: [], closed: false, smooth: false,
     asset: '', flipX: false, flipY: false, swapMode: false, swap: '', cropX: 0, cropY: 0, cropW: 1, cropH: 1,
-    blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0,
+    blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0, shake: 0, shakeSpeed: 8,
   };
   if (type === 'rect') b.radius = 12;
   if (type === 'star') b.fill = '#f2c14e';
   if (type === 'text') b.fill = '#ffffff';
   if (type === 'path') Object.assign(b, { fill: '#ff6b8b', stroke: '#ff6b8b', strokeWidth: 4 });
   if (type === 'image') Object.assign(b, { fill: '#ffffff', stroke: '#ffffff' });
+  if (type === 'camera') Object.assign(b, { fill: '#f2a33a', w: 960, h: 540 });
   return b;
 }
 

@@ -3,7 +3,7 @@ import { pictureRect } from '../../core/geometry';
 import { apply, type Mat } from '../../core/mat';
 import { numAt } from '../../core/props';
 import { drawLayers, drawPlaced } from '../../core/render';
-import { cornersOf, placeAll } from '../../core/scene';
+import { activeCamera, cameraView, cornersOf, placeAll } from '../../core/scene';
 import type { Layer, Pt } from '../../core/types';
 import { clamp } from '../../core/util';
 import { ed, RULER } from '../../state/editor';
@@ -332,6 +332,39 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
   }
 }
 
+/** The camera's frame: what it does not film is shaded, the frame is outlined and labelled. */
+function drawCamera(c: CanvasRenderingContext2D, t: number) {
+  const { doc, ui } = ed, cam = activeCamera(doc);
+  if (!cam) return;
+  const pts = cornersOf(doc, cam, t).map((p) => ed.toScreen(p[0], p[1])), a = ed.toScreen(0, 0), z = ui.zoom;
+  const quad = () => { c.moveTo(pts[0].x, pts[0].y); for (const p of pts.slice(1)) c.lineTo(p.x, p.y); c.closePath(); };
+  c.save();
+  c.beginPath();
+  c.rect(a.x, a.y, doc.width * z, doc.height * z);
+  quad();
+  c.fillStyle = 'rgba(0,0,0,.34)';
+  c.fill('evenodd');
+  c.beginPath();
+  quad();
+  c.strokeStyle = '#f2a33a';
+  c.lineWidth = 1.5;
+  c.setLineDash([7, 4]);
+  c.stroke();
+  c.setLineDash([]);
+  const zoom = Math.round(100 / Math.max(1e-6, Math.abs(numAt(cam, 'scaleX', t))));
+  const label = `${cam.name} · ${zoom}%`;
+  c.font = '600 11px Inter, system-ui, sans-serif';
+  c.textBaseline = 'middle';
+  const lw = c.measureText(label).width + 10;
+  c.fillStyle = 'rgba(11,12,15,.85)';
+  c.beginPath();
+  c.roundRect(pts[0].x, pts[0].y - 21, lw, 17, 4);
+  c.fill();
+  c.fillStyle = '#f2a33a';
+  c.fillText(label, pts[0].x + 5, pts[0].y - 12.5);
+  c.restore();
+}
+
 /** Full stage repaint: workspace, artboard, layers, dimmed outside area, overlays, rulers. */
 export function drawStage(c: CanvasRenderingContext2D) {
   const { doc, ui, view } = ed, t = ed.curT();
@@ -348,8 +381,10 @@ export function drawStage(c: CanvasRenderingContext2D) {
   c.fillStyle = doc.background;
   c.fillRect(0, 0, doc.width, doc.height);
   c.restore();
-  if (ui.grid) drawGrid(c);
-  drawLayers(c, doc, t, ed.swapPreview());
+  const camView = ed.inCamView();
+  if (camView) c.transform(...cameraView(doc, t));
+  else if (ui.grid) drawGrid(c);
+  drawLayers(c, doc, t, camView ? undefined : ed.swapPreview());
   c.restore();
   const a = ed.toScreen(0, 0), z = ui.zoom;
   c.save();
@@ -362,6 +397,16 @@ export function drawStage(c: CanvasRenderingContext2D) {
   c.lineWidth = 1;
   c.strokeRect(Math.round(a.x) - 0.5, Math.round(a.y) - 0.5, Math.round(doc.width * z) + 1, Math.round(doc.height * z) + 1);
   c.restore();
-  drawOverlay(c, t);
+  if (camView) {
+    c.save();
+    c.font = '600 11px Inter, system-ui, sans-serif';
+    c.fillStyle = '#f2a33a';
+    c.textBaseline = 'bottom';
+    c.fillText('● CAMERA VIEW · C to edit', a.x + 2, a.y - 5);
+    c.restore();
+  } else {
+    drawCamera(c, t);
+    drawOverlay(c, t);
+  }
   if (ui.rulers) drawRulers(c);
 }

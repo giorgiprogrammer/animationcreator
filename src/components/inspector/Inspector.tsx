@@ -1,4 +1,4 @@
-import { AudioLines, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { AudioLines, MonitorPlay, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { sourceDur } from '../../core/audio';
@@ -61,6 +61,7 @@ function SceneInspector() {
             ['Ctrl G / ⇧G', 'Group / ungroup'],
             ['[ ]', 'Previous / next part of a swap group'],
             ['M', 'Mute / unmute sound in the editor'],
+            ['C', 'Camera view: the shot as exported'],
             ['Dbl-click · Esc', 'Step into a group · back out'],
             ['Ctrl click', 'Pick a layer inside a group directly'],
             ['I · Ctrl V', 'Import / paste a picture (or drop it on the stage)'],
@@ -366,6 +367,35 @@ function KeySection({ es }: { es: KeyEntry[] }) {
   );
 }
 
+/** The camera: where it looks, how close, its roll and shake. */
+function CameraSection({ L, t }: { L: Layer; t: number }) {
+  const dis = L.locked, zoom = 1 / Math.max(1e-6, Math.abs(valueAt(L, 'scaleX', t) as number));
+  return (
+    <section className="sec">
+      <h4><Video size={14} /> Camera</h4>
+      <div className="g2"><AnimField L={L} p="x" t={t} /><AnimField L={L} p="y" t={t} /></div>
+      <div className="g2">
+        <NumField label="Zoom" value={zoom} mult={100} dec={0} unit="%" step={5} min={0.05} max={20} disabled={dis}
+          onChange={(v) => ed.setAnim('scaleX', num(1 / v, 5))} after={<KeyButton L={L} p="scaleX" />} />
+        <AnimField L={L} p="rotation" t={t} />
+      </div>
+      <div className="g2">
+        <AnimField L={L} p="shake" t={t} />
+        <NumField label="Shake speed" value={L.props.shakeSpeed} dec={1} min={0.5} max={30} disabled={dis} onChange={(v) => ed.setStatic('shakeSpeed', v)} />
+      </div>
+      <div className="btnrow" style={{ marginTop: 10 }}>
+        <button type="button" className={'btn' + (ed.ui.camView ? ' on' : '')} aria-pressed={ed.ui.camView} onClick={ed.toggleCamView}><MonitorPlay size={14} /> Camera view</button>
+        <button type="button" className="btn" disabled={dis} onClick={() => ed.resetCamera(L)} title="Whole artboard, no rotation">Reset framing</button>
+      </div>
+      <p className="note">
+        X / Y is the centre of the shot. Zoom above 100% moves in, below 100% shows more than the artboard. Key X, Y and Zoom at two
+        moments for a pan or push-in; key Shake (e.g. 0 → 12 → 0) for a bump or an explosion. Video and SVG exports are filmed through
+        this camera; hide it (eye in the Layers panel) to export the whole artboard.
+      </p>
+    </section>
+  );
+}
+
 function LayerInspector({ L, t }: { L: Layer; t: number }) {
   const n = ed.ui.sel.length, es = ed.selKeyEntries(), dis = L.locked;
   return (
@@ -375,6 +405,7 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
         {n > 1 && <p className="note">{n} layers selected · edits apply to all of them, values shown for “{L.name}”.</p>}
         {dis && <p className="note">This layer is locked. Unlock it in the Layers panel to edit.</p>}
       </section>
+      {L.type === 'camera' ? <CameraSection L={L} t={t} /> : <>
       <section className="sec">
         <h4>Transform</h4>
         <div className="g2"><AnimField L={L} p="x" t={t} /><AnimField L={L} p="y" t={t} /></div>
@@ -397,6 +428,7 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
       </section>}
       <section className="sec"><h4>{TYPE_NAME[L.type]}</h4><ShapeFields L={L} /></section>
       <EffectsSection L={L} t={t} />
+      </>}
       {es.length > 0 && <KeySection es={es} />}
       <section className="sec">
         <div className="btnrow">
