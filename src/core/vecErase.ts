@@ -71,6 +71,16 @@ export function cutShape(shape: Shape, cut: Pt2[], minArea = 0.5): Shape[] | nul
   } catch {
     return null; // a shape the clipper cannot take: leave it as it is
   }
+  const pieces = tidy(res, minArea);
+  // unchanged when nothing was taken
+  const before = Math.abs(area(shape[0])) - shape.slice(1).reduce((s, h) => s + Math.abs(area(h)), 0);
+  const after = pieces.reduce((s, p) => s + p.a - p.s.slice(1).reduce((t, h) => t + Math.abs(area(h)), 0), 0);
+  if (pieces.length === 1 && Math.abs(before - after) < minArea * 0.5) return null;
+  return pieces.map((p) => p.s);
+}
+
+/** The clipper's polygons as shapes: outline one way, holes the other, bits under minArea gone, largest first. */
+function tidy(res: MultiPolygon, minArea: number): { s: Shape; a: number }[] {
   const pieces: { s: Shape; a: number }[] = [];
   for (const poly of res) {
     const rings = poly.map((r) => clean(r as Pt2[])).filter((r) => r.length >= 3 && Math.abs(area(r)) >= minArea);
@@ -80,9 +90,32 @@ export function cutShape(shape: Shape, cut: Pt2[], minArea = 0.5): Shape[] | nul
     const holes = rings.slice(1).map((h) => (area(h) > 0 ? h.slice().reverse() : h));
     pieces.push({ s: [outer, ...holes], a: Math.abs(area(outer)) });
   }
-  // unchanged when nothing was taken
-  const before = Math.abs(area(shape[0])) - shape.slice(1).reduce((s, h) => s + Math.abs(area(h)), 0);
-  const after = pieces.reduce((s, p) => s + p.a - p.s.slice(1).reduce((t, h) => t + Math.abs(area(h)), 0), 0);
-  if (pieces.length === 1 && Math.abs(before - after) < minArea * 0.5) return null;
-  return pieces.sort((x, y) => y.a - x.a).map((p) => p.s);
+  return pieces.sort((x, y) => y.a - x.a);
+}
+
+/**
+ * The lasso: `shape` split by the closed loop `loop` into the pieces inside it and the pieces outside.
+ * Null when the loop is nowhere near it.
+ */
+export function splitShape(shape: Shape, loop: Pt2[], minArea = 0.5): { inside: Shape[]; outside: Shape[] } | null {
+  if (!shape.length || shape[0].length < 3 || loop.length < 3) return null;
+  const a = box(shape[0]), b = box(loop);
+  if (b.x0 > a.x1 || b.x1 < a.x0 || b.y0 > a.y1 || b.y1 < a.y0) return null;
+  try {
+    const inside = tidy(pc.intersection([shape as Ring[]], [loop as Ring]), minArea).map((p) => p.s);
+    const outside = tidy(pc.difference([shape as Ring[]], [loop as Ring]), minArea).map((p) => p.s);
+    return { inside, outside };
+  } catch {
+    return null;
+  }
+}
+
+/** Is (x, y) inside the closed polygon `r` (even-odd)? */
+export function inPoly(r: Pt2[], x: number, y: number): boolean {
+  let o = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i], [xj, yj] = r[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) o = !o;
+  }
+  return o;
 }

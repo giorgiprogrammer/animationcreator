@@ -370,6 +370,29 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
     c.fillRect(x, y, w, h);
     c.strokeRect(x + 0.5, y + 0.5, w, h);
   }
+  // the lasso being drawn
+  if (ui.lasso && ui.lasso.pts.length) {
+    const pts = ui.lasso.pts.map((p) => ed.toScreen(p[0], p[1]));
+    c.save();
+    c.beginPath();
+    pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
+    if (ui.lassoPoly && ui.mouse) c.lineTo(ui.mouse.x, ui.mouse.y);
+    c.closePath();
+    c.fillStyle = 'rgba(91,140,255,.08)';
+    c.fill();
+    c.lineWidth = 1.5;
+    c.strokeStyle = '#000';
+    c.stroke();
+    c.setLineDash([5, 4]);
+    c.strokeStyle = '#fff';
+    c.stroke();
+    c.setLineDash([]);
+    if (ui.lassoPoly) pts.forEach((p, i) => {
+      c.fillStyle = i === 0 ? ACC : '#fff';
+      c.fillRect(p.x - 3, p.y - 3, 6, 6);
+    });
+    c.restore();
+  }
   // pen in progress
   if (ui.pen && ui.pen.pts.length) {
     const pts = ui.pen.pts.map((p) => ed.toScreen(p[0], p[1]));

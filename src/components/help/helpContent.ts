@@ -1,6 +1,6 @@
 import {
   Bone, Brush, Camera, Clapperboard, Download, Film, Hand, ImagePlus, Keyboard, Layers, LifeBuoy, Mic, MousePointer2, PenTool,
-  Rocket, Sparkles, Square, Circle, Star, Type, Video, WandSparkles, PaintBucket, Pipette, type LucideIcon,
+  Rocket, Sparkles, Square, Circle, Star, Type, Video, WandSparkles, PaintBucket, Pipette, Lasso, type LucideIcon,
 } from 'lucide-react';
 
 /*
@@ -66,7 +66,7 @@ export const TOUR: TourStep[] = [
     title: t('ხელსაწყოები', 'Tools'),
     text: t(
       'რასაც სცენაზე მაუსით აკეთებ, აქ არჩეულ ხელსაწყოზეა დამოკიდებული: მონიშვნა და გადატანა, ფორმები, ტექსტი, Pen, ჯადოსნური ჯოხი, ფუნჯი, ძვლები, ხელი (სცენის გადაწევა), სურათის იმპორტი და კამერა. მიიტანე მაუსი ღილაკზე და ნახავ სახელს და კლავიშს. სანამ არ იცი რა აირჩიო, დარჩი **Select**-ზე ([[V]]).',
-      'What the mouse does on the stage depends on the tool picked here: select and move, shapes, text, pen, magic wand, brush, paint bucket, eyedropper, bones, hand (pan), import picture and camera. Hover a button to see its name and key. When in doubt, use **Select** ([[V]]).',
+      'What the mouse does on the stage depends on the tool picked here: select and move, shapes, text, pen, magic wand, lasso, brush, paint bucket, eyedropper, bones, hand (pan), import picture and camera. Hover a button to see its name and key. When in doubt, use **Select** ([[V]]).',
     ),
   },
   {
@@ -199,6 +199,7 @@ export const TOPICS: Topic[] = [
         [Type, 'T', t('ტექსტი', 'Text'), t('დააწკაპუნე სცენაზე და ტექსტი Inspector-ში ჩაწერე.', 'Click on the stage and type the text in the Inspector.')],
         [PenTool, 'P', t('Pen (კალამი)', 'Pen'), t('დააწკაპუნე წერტილ-წერტილ. პირველ წერტილზე დაწკაპუნება ფორმას ხურავს, [[Enter]] ან ორმაგი კლიკი ღიად ასრულებს. ფორმებისთვის, სურათიდან ნაწილის შემოსახაზად და მოძრაობის გზისთვის.', 'Click point by point. Clicking the first point closes the shape, [[Enter]] or a double-click ends it open. For shapes, for outlining a part of a picture and for motion paths.')],
         [WandSparkles, 'Q', t('ჯადოსნური ჯოხი', 'Magic wand'), t('დააწკაპუნე სურათზე: ერთნაირი ფერის ნაწილი თავისით შემოიხაზება. [[Shift]] უმატებს, [[Alt]] აკლებს. მერე Cut out / Copy out / Erase.', 'Click a picture: the area of similar colour is outlined by itself. [[Shift]] adds, [[Alt]] takes away. Then Cut out / Copy out / Erase.')],
+        [Lasso, 'A', t('ლასო', 'Lasso'), t('შემოხაზე ნახატის ნაწილი: შტრიხები და შევსებები ხაზზე გაიჭრება და შიგნით მოქცეული ცალკე ნაწილებად აირჩევა. გადაათრიე, წაშალე ([[Del]]) ან **Group** (მერე შეგიძლია მოაბრუნო და გაზარდო). **Polygon**: კუთხეებზე დააწკაპუნე. სურათზე ლასო ამოსაჭრელ კონტურს ხატავს.', 'Draw a loop round part of a drawing: strokes and fills are cut along it and what is inside is picked as pieces of their own. Drag them, delete them ([[Del]]) or **Group** them (then turn and resize). **Polygon**: click the corners. Over a picture the lasso makes an outline to cut out.')],
         [Brush, 'B', t('ფუნჯი', 'Brush'), t('ხელით ხატვა. [[Alt]] შლის: **Cut** მხოლოდ იმას შლის, სადაც საშლელი გაივლის, **Whole** მთელ ხაზს. ზემოთ ზოლში ფერი, ზომა, New frame (კადრ-კადრით ხატვა).', 'Draw by hand. [[Alt]] erases: **Cut** rubs out only where the eraser goes, **Whole** removes the whole line. The bar above has colour, size, New frame (frame-by-frame).')],
         [PaintBucket, 'F', t('ვედრო (შევსება)', 'Paint bucket'), t('დააწკაპუნე ჩაკეტილ ადგილში და ის ფერით შეივსება. შევსებაზე ხელახლა დაწკაპუნება ფერს უცვლის. **Gap** ხაზებში პატარა ღიობებს ხურავს.', 'Click inside a closed area and it fills with the colour. Clicking a fill again recolours it. **Gap** closes small gaps in the lines.')],
         [Pipette, 'D', t('პიპეტი', 'Eyedropper'), t('დააწკაპუნე სცენაზე რამეს (სურათსაც) და მისი ფერი აიღება. [[Shift]]+კლიკი ამ ფერს მონიშნულ ფენებს აძლევს.', 'Click anything on the stage (pictures too) and its colour is picked. [[Shift]]+click gives that colour to the selected layers.')],
@@ -312,6 +313,7 @@ export const TOPICS: Topic[] = [
         t('**ფუნჯი** ([[B]]): ხატე სცენაზე. ზოლზე ფერი, ზომა ([[{]] [[}]]), Pressure (პლანშეტის კალამი), ხაზის მოსწორება. [[Alt]] შლის.', '**Brush** ([[B]]): draw on the stage. The bar has colour, size ([[{]] [[}]]), pressure (tablet pen), smoothing. [[Alt]] erases.'),
         t('**საშლელი** (ზოლის ღილაკი ან [[Alt]]): **Cut** რეჟიმში მხოლოდ იმ ადგილს შლის, სადაც გაივლის: გადაჭრილი ხაზი ორ ნაწილად იყოფა, შუაში წაშლა ხვრელს ტოვებს. **Whole** მთელ ხაზს შლის (Pen-ის ხაზებსაც).', '**Eraser** (bar button or [[Alt]]): **Cut** rubs out only where it goes: a line cut through becomes two pieces, rubbing inside a shape leaves a hole. **Whole** removes the whole line (pen lines too).'),
         t('**ვედრო** ([[F]]): დააწკაპუნე ხაზებით შემოსაზღვრულ ადგილში და შეივსება ფუნჯის ფერით. შევსება ხაზების ქვეშ ჯდება, შიგნით არსებულ ნაწილებს (თვალებს) ხვრელად ტოვებს. თუ ადგილი ღიაა, აირჩიე უფრო დიდი **Gap**. შევსებაზე სხვა ფერით დაწკაპუნება ფერს უცვლის.', '**Paint bucket** ([[F]]): click inside an area the lines close in and it fills with the brush colour. The fill sits under the lines and leaves what is inside (eyes) as holes. If the area is open, pick a bigger **Gap**. Clicking a fill with another colour recolours it.'),
+        t('**ლასო** ([[A]]): შემოხაზე ნახატის ნაწილი და ის ცალკე ნაწილებად ამოიჭრება და აირჩევა. გადაათრიე სხვაგან, წაშალე, ან **Group**-ით გააერთიანე, რომ მოაბრუნო და გაზარდო. [[Shift]] არჩეულს უმატებს.', '**Lasso** ([[A]]): draw a loop round part of a drawing and it is cut out as pieces of their own, picked. Drag them elsewhere, delete them, or **Group** them to turn and resize. [[Shift]] adds to what is picked.'),
         t('**ფერები**: ფუნჯისა და ვედროს ზოლზე არის პიპეტი ([[D]]) და პალიტრის ღილაკი. პალიტრაში ინახება ფილმის ფერები (**Add to palette**, **Save all**), ჩანს სცენაში გამოყენებული და ბოლოს გამოყენებული ფერები. ფერის ყველგან შესაცვლელად აირჩიე ახალი ფერი და ძველ ფერზე დააჭირე ⇄-ს.', '**Colours**: the brush and bucket bars have the eyedropper ([[D]]) and the colours button. The palette keeps the colours of the movie (**Add to palette**, **Save all**) and shows the colours the scene uses and the ones used lately. To change a colour everywhere, pick the new colour and press ⇄ on the old one.'),
         t('შტრიხები ერთ ნახატში (Drawing) გროვდება. **New drawing** ახალს იწყებს.', 'Strokes collect in one drawing. **New drawing** starts a new one.'),
       ] },
@@ -404,7 +406,7 @@ export const TOPICS: Topic[] = [
         ['Del', t('წაშლა', 'Delete')],
         ['Esc', t('რეჟიმიდან გამოსვლა / მონიშვნის მოხსნა', 'Leave a mode / deselect')],
         ['V R E S T P', t('Select, მართკუთხედი, ელიფსი, ვარსკვლავი, ტექსტი, Pen', 'Select, rectangle, ellipse, star, text, pen')],
-        ['Q B F D J H', t('ჯადოსნური ჯოხი, ფუნჯი, ვედრო, პიპეტი, ძვლები, ხელი', 'Magic wand, brush, paint bucket, eyedropper, bones, hand')],
+        ['Q A B F D J H', t('ჯადოსნური ჯოხი, ლასო, ფუნჯი, ვედრო, პიპეტი, ძვლები, ხელი', 'Magic wand, lasso, brush, paint bucket, eyedropper, bones, hand')],
         ['I', t('სურათის იმპორტი', 'Import picture')],
         ['Space', t('დაკვრა / პაუზა (დაჭერით და თრევით: სცენის გადაწევა)', 'Play / pause (hold and drag: pan)')],
         ['Home / End', t('დასაწყისი / დასასრული', 'Start / end')],

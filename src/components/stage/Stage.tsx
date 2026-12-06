@@ -4,6 +4,7 @@ import { BrushBar } from './BrushBar';
 import { BoneBar } from './BoneBar';
 import { WandBar } from './WandBar';
 import { BucketBar } from './BucketBar';
+import { LassoBar } from './LassoBar';
 import { DropperBar, PalettePanel } from './Palette';
 import { WeightBar } from './WeightBar';
 import type { WeightMode } from '../../core/skin';
@@ -41,6 +42,7 @@ const TOOL_HINT: Partial<Record<Tool, string>> = {
   text: 'Click on the stage to place a text layer',
   brush: 'Draw · Alt + drag erases · strokes collect in one drawing · New frame for frame-by-frame',
   bucket: 'Click inside a closed area to fill it with the colour · click a fill again to recolour it · Alt+click picks a colour · Gap closes small gaps in the lines',
+  lasso: 'Draw a loop round part of a drawing to cut it out · drag the picked pieces to move them · Shift adds',
   dropper: 'Click anything on the stage to pick its colour (pictures too) · Shift+click gives the colour to the selected layers',
   bone: 'Drag a hand, a foot or a bone: the joints above it bend · drag the body to move the whole character · pinned parts stay put',
   hand: 'Drag to pan · Ctrl + wheel to zoom',
@@ -63,6 +65,7 @@ type Drag =
   /** h: crop handle 0–7 (see cropHandles) or 8 = move the frame */
   | { k: 'crop'; L: Layer; Mi: Mat; a0: Pt; pic: Bounds; r0: [number, number, number, number]; h: number; p0: Pt }
   | { k: 'marquee' }
+  | { k: 'lasso' }
   | { k: 'weights'; L: Layer; mode: WeightMode; last: Pt }
   | { k: 'brush'; end: Sample }
   | { k: 'erase'; last: Pt; cut: boolean }
@@ -360,6 +363,33 @@ export function Stage() {
         return e.altKey ? ed.dropperClick(w) : ed.bucketClick(w);
       }
       if (tool === 'dropper') return ed.dropperClick(w, e.shiftKey);
+      if (tool === 'lasso') {
+        const LS = ed.ui.lasso;
+        if (LS) {
+          // point by point: a click near the first point closes the loop
+          const f = ed.toScreen(LS.pts[0][0], LS.pts[0][1]);
+          if (LS.pts.length > 2 && Math.hypot(f.x - s.x, f.y - s.y) < 9) return ed.lassoFinish();
+          LS.pts.push([w.x, w.y]);
+          return ed.redraw();
+        }
+        const leaf = e.shiftKey ? null : hitLeaf(w.x, w.y);
+        if (leaf && ed.ui.sel.includes(leaf.id)) {
+          // drag what the lasso picked
+          const t = ed.curT(), ls = ed.topSelected().filter((l) => !ed.isLocked(l));
+          ed.pauseIfPlaying();
+          ed.begin();
+          ed.dragging = true;
+          drag = { k: 'move', w0: w, moved: false, starts: ls.map((l) => ({ L: l, x: numAt(l, 'x', t), y: numAt(l, 'y', t), Pinv: inv(ed.parentMat(l, t)) ?? ID })), holds: ed.pinHolds(ls) };
+          return;
+        }
+        if (e.shiftKey || !handleAt(s.x, s.y)) {
+          ed.pauseIfPlaying();
+          ed.ui.lasso = { pts: [[w.x, w.y]], add: e.shiftKey };
+          if (!ed.ui.lassoPoly) drag = { k: 'lasso' };
+          return ed.redraw();
+        }
+        // on a handle of what is picked: turn or resize it, as with Select
+      }
       if (tool === 'brush') {
         ed.pauseIfPlaying();
         if (e.altKey || ed.ui.brush.erase) {
@@ -512,7 +542,7 @@ export function Stage() {
       const s = spos(e), w = ed.toWorld(s.x, s.y);
       ed.ui.mouse = s;
       updHud();
-      if (ed.ui.rulers || ed.ui.pen || ed.ui.boneDraw || ed.ui.weightPic || ed.ui.tool === 'brush') ed.redraw();
+      if (ed.ui.rulers || ed.ui.pen || ed.ui.lasso || ed.ui.boneDraw || ed.ui.weightPic || ed.ui.tool === 'brush') ed.redraw();
       if (!drag) {
         let cur = baseCursor();
         if (ed.ui.weightPic && !space.held) { cv.style.cursor = 'crosshair'; return; }
@@ -737,6 +767,14 @@ export function Stage() {
           ed.setCropRect(d.L, d.a0, pic, l, t, r, b);
           break;
         }
+        case 'lasso': {
+          const P = ed.ui.lasso?.pts, l = P?.[P.length - 1];
+          if (P && l && Math.hypot(w.x - l[0], w.y - l[1]) * ed.ui.zoom > 2) {
+            P.push([w.x, w.y]);
+            ed.redraw();
+          }
+          break;
+        }
         case 'marquee':
           ed.ui.marquee!.b = s;
           marqueeSelect();
@@ -757,6 +795,7 @@ export function Stage() {
         ed.end();
         ed.setTool('select');
       } else if (d.k === 'marquee') ed.ui.marquee = null;
+      else if (d.k === 'lasso') ed.lassoFinish();
       else if (d.k === 'brush') {
         const st = ed.ui.stroke;
         ed.ui.stroke = null;
@@ -783,6 +822,11 @@ export function Stage() {
         return;
       }
       if (ed.ui.tool === 'bone' && ed.ui.boneDraw) return ed.finishBones();
+      if (ed.ui.tool === 'lasso' && ed.ui.lasso) {
+        // the double-click's second click added a point: drop it
+        ed.ui.lasso.pts.pop();
+        return ed.lassoFinish();
+      }
       if (ed.ui.tool !== 'select' || e.shiftKey || ed.inCamView()) return;
       if (ed.cropLayer()) return ed.exitCrop();
       const EL = ed.editPathLayer();
@@ -863,13 +907,14 @@ export function Stage() {
   return (
     <section id="stage" ref={wrap} aria-label="Stage">
       <canvas id="cv" ref={cvRef} />
-      {(cropping || editing || TOOL_HINT[tool]) && <div id="hint" className={(tool === 'brush' || tool === 'bucket' || tool === 'dropper' || tool === 'bone') && !cropping && !editing ? 'below' : undefined}>{cropping ? CROP_HINT : editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
+      {(cropping || editing || TOOL_HINT[tool]) && <div id="hint" className={(tool === 'brush' || tool === 'bucket' || tool === 'dropper' || tool === 'lasso' || tool === 'bone') && !cropping && !editing ? 'below' : undefined}>{cropping ? CROP_HINT : editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
       <div id="hud" ref={hudRef} />
       {tool === 'brush' && <BrushBar />}
       {tool === 'bone' && <BoneBar />}
       {tool === 'wand' && <WandBar />}
       {tool === 'bucket' && <BucketBar />}
       {tool === 'dropper' && <DropperBar />}
+      {tool === 'lasso' && <LassoBar />}
       {palOpen && (tool === 'brush' || tool === 'bucket' || tool === 'dropper') && <PalettePanel />}
       {weighting && <WeightBar />}
       {dropping && <div id="dropzone">Drop pictures to add them as image layers</div>}

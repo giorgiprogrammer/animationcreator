@@ -19,7 +19,7 @@ const nativeClipboard = (e: ClipboardEvent) => {
   return !!s && !s.isCollapsed && String(s).trim() !== '';
 };
 
-const TOOL_KEYS: Record<string, Tool> = { v: 'select', r: 'rect', e: 'ellipse', s: 'star', t: 'text', p: 'pen', q: 'wand', b: 'brush', f: 'bucket', d: 'dropper', j: 'bone', h: 'hand' };
+const TOOL_KEYS: Record<string, Tool> = { v: 'select', r: 'rect', e: 'ellipse', s: 'star', t: 'text', p: 'pen', q: 'wand', b: 'brush', f: 'bucket', d: 'dropper', a: 'lasso', j: 'bone', h: 'hand' };
 
 /** Global keyboard shortcuts. Typing in a field keeps its native keys. */
 export function useKeyboard() {
@@ -55,6 +55,7 @@ export function useKeyboard() {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         if (ed.ui.pen) return ed.undoPenPoint();
+        if (ed.ui.lasso && ed.ui.lasso.pts.length > 1) { ed.ui.lasso.pts.pop(); return ed.redraw(); }
         if (ed.ui.boneDraw) return ed.undoBonePoint();
         if (ed.editPathLayer()) return ed.deletePathPoint();
         if (ed.ui.clip) ed.deleteClip(); else if (ed.ui.selKeys.size) ed.deleteSelectedKeys(); else ed.deleteLayers();
@@ -64,6 +65,7 @@ export function useKeyboard() {
         if (ed.ui.weightPic) ed.stopWeights();
         else if (ed.meshLayer()) ed.exitMeshEdit();
         else if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); }
+        else if (ed.ui.lasso) ed.lassoCancel();
         else if (ed.ui.boneDraw) ed.finishBones();
         else if (ed.cropLayer()) ed.exitCrop();
         else if (ed.editPathLayer()) ed.exitPathEdit();
@@ -75,6 +77,7 @@ export function useKeyboard() {
       }
       if (e.key === 'Enter') {
         if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); return; }
+        if (ed.ui.lasso) return ed.lassoFinish();
         if (ed.ui.boneDraw) return ed.finishBones();
         if (ed.cropLayer()) return ed.exitCrop();
         if (ed.editPathLayer()) return ed.exitPathEdit();

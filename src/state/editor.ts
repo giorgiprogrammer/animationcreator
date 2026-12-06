@@ -4,7 +4,7 @@ import { strokeOutline, type Sample } from '../core/brush';
 import { onAssetChange, getAsset } from '../core/assets';
 import { fillRegion } from '../core/fill';
 import { drawPlaced } from '../core/render';
-import { capsule, cutShape } from '../core/vecErase';
+import { capsule, cutShape, inPoly, splitShape } from '../core/vecErase';
 import { bucketRegion, signedArea } from '../core/bucket';
 import { growMask, maskCount, maskOutline, pixelsOf, shownMask, solidPiece, wandSelect, type Mask } from '../core/wand';
 import { characterDoc } from '../core/demoCharacter';
@@ -26,7 +26,7 @@ import type { Cut, SkinBone, AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, 
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
-export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'wand' | 'brush' | 'bucket' | 'dropper' | 'bone' | 'hand';
+export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'wand' | 'brush' | 'bucket' | 'dropper' | 'lasso' | 'bone' | 'hand';
 /** Magic wand options: how alike pixels must be (0–100), only connected ones, and how far the outline grows (px). */
 export interface WandOpts { tol: number; contiguous: boolean; grow: number }
 /** A pinned part held at a point while the body above it moves. */
@@ -79,6 +79,10 @@ export interface UIState {
   recent: string[];
   /** the colours panel under the brush / bucket bar is open */
   palOpen: boolean;
+  /** the lasso being drawn (world points): dragged freehand or clicked point by point; add: Shift, adds to the selection */
+  lasso: { pts: Pt2[]; add: boolean } | null;
+  /** the lasso is clicked point by point (straight sides) */
+  lassoPoly: boolean;
   /** the Help window: the topic shown (null = closed); the guided tour: the step lit up; the guide's language */
   help: string | null;
   tour: { i: number; back: string | null } | null;
@@ -191,7 +195,7 @@ class Editor {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
       pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, help: null, tour: null, helpLang: helpLang(), weightPic: null, weightCol: 0, wpaint: { mode: 'add', size: 60, strength: 0.5 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
-      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, eraseMode: 'cut', steady: 0.45, hold: 2 }, bucketGap: 3, dropBack: null, recent: [], palOpen: false, stroke: null, drawTarget: null,
+      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, eraseMode: 'cut', steady: 0.45, hold: 2 }, bucketGap: 3, dropBack: null, recent: [], palOpen: false, lasso: null, lassoPoly: false, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
       bones: { chain: 2, mode: 'pose' }, boneDraw: null, ikHover: null,
     };
@@ -2377,6 +2381,112 @@ class Editor {
     this.changed();
     return true;
   };
+  /* ---------- lasso ---------- */
+  setLassoPoly = (on: boolean) => {
+    this.ui.lassoPoly = on;
+    this.ui.lasso = null;
+    this.changed();
+  };
+  lassoCancel = () => {
+    this.ui.lasso = null;
+    this.redraw();
+  };
+  /** A piece cut out by the lasso: its outline centred on its own position, so it turns about its middle. */
+  private centrePiece(C: Layer) {
+    const P = C.props, T = C.tracks;
+    if (P.rotation || P.scaleX !== 1 || P.scaleY !== 1 || P.ax || P.ay || T.x?.length || T.y?.length || T.rotation?.length || T.scaleX?.length || T.scaleY?.length) return;
+    const xs = P.pts.map((q) => q[0]), ys = P.pts.map((q) => q[1]);
+    const cx = num((Math.min(...xs) + Math.max(...xs)) / 2, 2), cy = num((Math.min(...ys) + Math.max(...ys)) / 2, 2);
+    const sh = (r: Pt2[]) => r.map(([x, y]): Pt2 => [num(x - cx, 2), num(y - cy, 2)]);
+    P.pts = sh(P.pts);
+    P.subs = P.subs.map(sh);
+    P.x = num(P.x + cx, 2);
+    P.y = num(P.y + cy, 2);
+  }
+  /**
+   * The lasso is closed: the parts of strokes and fills inside it become pieces of their own, and those
+   * pieces (with every whole layer inside the loop) are selected. A loop over a picture and nothing else
+   * becomes an outline to cut the picture with.
+   */
+  lassoFinish = () => {
+    const S = this.ui.lasso;
+    this.ui.lasso = null;
+    this.redraw();
+    if (!S) return;
+    const loop = S.pts, z = this.ui.zoom;
+    // a click rather than a loop
+    if (loop.length < 3 || (Math.abs(signedArea(loop)) / 2) * z * z < 40) {
+      if (!S.add) this.setSel([]);
+      return;
+    }
+    const pl = placeAll(this.doc, this.curT(), this.swapPreview());
+    const cuts = new Map<Layer, { inside: Pt2[][][]; outside: Pt2[][][] }>(), whole: string[] = [];
+    for (const L of this.doc.layers) {
+      const p = pl.get(L.id)!;
+      if (!p.visible || p.locked || L.type === 'group' || L.type === 'camera') continue;
+      if (this.cuttable(L)) {
+        const Mi = inv(p.M);
+        if (!Mi) continue;
+        const k = Math.max(scaleOf(p.M), 1e-3);
+        const r = splitShape([L.props.pts, ...L.props.subs], loop.map(([x, y]) => apply(Mi, x, y)), 0.25 / (k * k));
+        if (!r || !r.inside.length) continue;
+        if (!r.outside.length) whole.push(L.id);
+        else cuts.set(L, r);
+        continue;
+      }
+      // other layers: picked when the loop goes all round them
+      const b = boundsOf(this.doc, L, this.curT(), this.swapPreview());
+      if (b.w + b.h <= 0) continue;
+      const cs = [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].map(([x, y]) => apply(p.M, x, y));
+      if (cs.every(([x, y]) => inPoly(loop, x, y))) whole.push(L.id);
+    }
+    const picked = [...whole];
+    if (cuts.size) {
+      this.act(() => {
+        const out: Layer[] = [];
+        for (const L of this.doc.layers) {
+          const c = cuts.get(L);
+          if (!c) {
+            out.push(L);
+            continue;
+          }
+          // what the loop holds: new layers right above what is left
+          for (const s of c.inside) {
+            const [C] = cloneLayers([L]);
+            C.props.pts = s[0];
+            C.props.subs = s.slice(1);
+            this.centrePiece(C);
+            out.push(C);
+            picked.push(C.id);
+          }
+          const rest = c.outside;
+          L.props.pts = rest[0][0];
+          L.props.subs = rest[0].slice(1);
+          out.push(L);
+          for (const s of rest.slice(1)) {
+            const [C] = cloneLayers([L]);
+            C.props.pts = s[0];
+            C.props.subs = s.slice(1);
+            out.push(C);
+          }
+        }
+        this.doc.layers = out;
+      });
+    }
+    if (!picked.length) {
+      const O = this.pathFrom(loop, true), pic = this.cutTarget(O);
+      if (pic) {
+        O.props.opacity = 0.45;
+        this.act(() => this.addLayer(O));
+        return this.toast(`Outline over ${pic.name} · Cut out (X) makes that part a layer of its own, Shift+X copies it`);
+      }
+      if (!S.add) this.setSel([]);
+      return this.toast('Nothing inside the loop: the lasso cuts brush strokes and fills, and picks whole layers it goes all round');
+    }
+    this.setSel(S.add ? [...new Set([...this.ui.sel, ...picked])] : picked);
+    const n = picked.length;
+    this.toast(`${n} piece${n > 1 ? 's' : ''} picked${cuts.size ? ` (${cuts.size} cut)` : ''} · drag to move · Del deletes · Group to turn or resize them together`);
+  };
   /* ---------- colours: eyedropper, palette ---------- */
   /** Remember `c` among the colours used lately. */
   useColor = (c: string) => {
@@ -2805,6 +2915,7 @@ class Editor {
     if (this.ui.tool === 'pen' && t !== 'pen' && this.ui.pen) this.finishPen(false);
     if (t !== 'bone' && this.ui.boneDraw) this.finishBones();
     if (t !== 'dropper') this.ui.dropBack = null;
+    if (t !== 'lasso') this.ui.lasso = null;
     if (t !== 'select') this.ui.editPath = this.ui.editPt = this.ui.crop = this.ui.editMesh = this.ui.weightPic = null;
     this.ui.tool = t;
     this.changed();
