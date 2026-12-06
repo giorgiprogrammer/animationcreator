@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { steady, type Sample } from '../../core/brush';
+import { BrushBar } from './BrushBar';
 import { geom, pictureRect, pointInPath, pointInStroke, type Bounds } from '../../core/geometry';
 import { apply, applyV, det, ID, inv, scaleOf, type Mat } from '../../core/mat';
 import { mkLayer } from '../../core/model';
@@ -17,6 +19,7 @@ const TOOL_HINT: Partial<Record<Tool, string>> = {
   ellipse: 'Drag to draw an ellipse · hold Shift for a circle',
   star: 'Drag to draw a star · hold Shift to keep it even',
   text: 'Click on the stage to place a text layer',
+  brush: 'Draw · Alt + drag erases strokes · strokes collect in one drawing · New frame for frame-by-frame',
   hand: 'Drag to pan · Ctrl + wheel to zoom',
 };
 
@@ -34,7 +37,12 @@ type Drag =
   | { k: 'vertex'; L: Layer; i: number; Mi: Mat }
   /** h: crop handle 0–7 (see cropHandles) or 8 = move the frame */
   | { k: 'crop'; L: Layer; Mi: Mat; a0: Pt; pic: Bounds; r0: [number, number, number, number]; h: number; p0: Pt }
-  | { k: 'marquee' };
+  | { k: 'marquee' }
+  | { k: 'brush'; end: Sample }
+  | { k: 'erase'; last: Pt };
+
+/** Pen pressure (a mouse draws at full width). */
+const pressureOf = (e: PointerEvent) => (e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5) : 1);
 
 /** Space-bar state shared with the keyboard hook: hold Space + drag pans, a tap toggles playback. */
 export const space = { held: false, used: false };
@@ -254,6 +262,20 @@ export function Stage() {
       cv.setPointerCapture(e.pointerId);
       const tool = ed.ui.tool;
       if (tool === 'pen') return penClick(w, s);
+      if (tool === 'brush') {
+        ed.pauseIfPlaying();
+        if (e.altKey || ed.ui.brush.erase) {
+          ed.begin();
+          ed.dragging = true;
+          drag = { k: 'erase', last: w };
+          ed.eraseAt(w.x, w.y);
+        } else {
+          ed.ui.stroke = [{ x: w.x, y: w.y, p: pressureOf(e) }];
+          drag = { k: 'brush', end: ed.ui.stroke[0] };
+        }
+        ed.redraw();
+        return;
+      }
       if (tool === 'text') {
         const L = mkLayer('text', { x: num(w.x, 1), y: num(w.y, 1) }, ed.newName('text'));
         ed.act(() => ed.addLayer(L));
@@ -340,7 +362,7 @@ export function Stage() {
       const s = spos(e), w = ed.toWorld(s.x, s.y);
       ed.ui.mouse = s;
       updHud();
-      if (ed.ui.rulers || ed.ui.pen) ed.redraw();
+      if (ed.ui.rulers || ed.ui.pen || ed.ui.tool === 'brush') ed.redraw();
       if (!drag) {
         let cur = baseCursor();
         const CL = ed.cropLayer();
@@ -368,6 +390,26 @@ export function Stage() {
       }
       const d = drag;
       switch (d.k) {
+        case 'brush': {
+          const st = ed.ui.stroke;
+          if (!st) break;
+          // every pointer sample since the last event, for smooth fast strokes
+          const evs = e.getCoalescedEvents?.() ?? [];
+          for (const ce of evs.length ? evs : [e]) {
+            const p = spos(ce), q = ed.toWorld(p.x, p.y);
+            d.end = { x: q.x, y: q.y, p: pressureOf(ce) };
+            st.push(steady(st[st.length - 1], d.end, ed.ui.brush.steady));
+          }
+          ed.redraw();
+          break;
+        }
+        case 'erase':
+          // test along the way from the last point, so a quick swipe misses nothing
+          for (let i = 1, n = Math.min(48, Math.max(1, Math.ceil(Math.hypot(w.x - d.last.x, w.y - d.last.y) / Math.max(1, ed.ui.brush.size / 3)))); i <= n; i++)
+            ed.eraseAt(d.last.x + ((w.x - d.last.x) * i) / n, d.last.y + ((w.y - d.last.y) * i) / n);
+          d.last = w;
+          ed.redraw();
+          break;
         case 'pan':
           ed.ui.panX = d.px + s.x - d.s.x;
           ed.ui.panY = d.py + s.y - d.s.y;
@@ -508,7 +550,16 @@ export function Stage() {
         ed.end();
         ed.setTool('select');
       } else if (d.k === 'marquee') ed.ui.marquee = null;
-      else ed.end();
+      else if (d.k === 'brush') {
+        const st = ed.ui.stroke;
+        ed.ui.stroke = null;
+        // the smoothing lags behind: finish the line where the pointer let go
+        if (st) {
+          const q = st[st.length - 1];
+          if (Math.hypot(d.end.x - q.x, d.end.y - q.y) > 0.5) st.push({ ...d.end, p: q.p });
+          ed.commitStroke(st);
+        }
+      } else ed.end();
       ed.changed();
     };
 
@@ -596,8 +647,9 @@ export function Stage() {
   return (
     <section id="stage" ref={wrap} aria-label="Stage">
       <canvas id="cv" ref={cvRef} />
-      {(cropping || editing || TOOL_HINT[tool]) && <div id="hint">{cropping ? CROP_HINT : editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
+      {(cropping || editing || TOOL_HINT[tool]) && <div id="hint" className={tool === 'brush' && !cropping && !editing ? 'below' : undefined}>{cropping ? CROP_HINT : editing ? EDIT_HINT : TOOL_HINT[tool]}</div>}
       <div id="hud" ref={hudRef} />
+      {tool === 'brush' && <BrushBar />}
       {dropping && <div id="dropzone">Drop pictures to add them as image layers</div>}
     </section>
   );

@@ -61,7 +61,7 @@ function SceneInspector() {
         <h4>Shortcuts</h4>
         <dl>
           {[
-            ['V R E S T P H', 'Select, rectangle, ellipse, star, text, pen, hand'],
+            ['V R E S T P B H', 'Select, rectangle, ellipse, star, text, pen, brush, hand'],
             ['Space', 'Play / pause · hold and drag to pan'],
             ['K', 'Keyframe selected layers'],
             [', .', 'Step one frame · Shift jumps keyframes'],
@@ -72,6 +72,8 @@ function SceneInspector() {
             ['[ ]', 'Previous / next part of a swap group'],
             ['M', 'Mute / unmute sound in the editor'],
             ['C', 'Camera view: the shot as exported'],
+            ['B · Alt', 'Brush · erase while held'],
+            ['O', 'Onion skin'],
             ['Dbl-click · Esc', 'Step into a group · back out'],
             ['Ctrl click', 'Pick a layer inside a group directly'],
             ['I · Ctrl V', 'Import / paste a picture (or drop it on the stage)'],

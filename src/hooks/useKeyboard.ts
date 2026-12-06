@@ -7,7 +7,7 @@ import { openFileRef } from '../components/Toolbar';
 import { saveJSON } from '../utils/download';
 import { importFiles, importImages } from '../state/importFiles';
 
-const TOOL_KEYS: Record<string, Tool> = { v: 'select', r: 'rect', e: 'ellipse', s: 'star', t: 'text', p: 'pen', h: 'hand' };
+const TOOL_KEYS: Record<string, Tool> = { v: 'select', r: 'rect', e: 'ellipse', s: 'star', t: 'text', p: 'pen', b: 'brush', h: 'hand' };
 
 /** Global keyboard shortcuts. Typing in a field keeps its native keys. */
 export function useKeyboard() {
@@ -107,6 +107,9 @@ export function useKeyboard() {
       if (k === 'l') return ed.act(() => ed.setDocProp('loop', !ed.doc.loop));
       if (k === 'm' && ed.doc.audio.length) return ed.toggleMute();
       if (k === 'c' && !e.shiftKey) return ed.toggleCamView();
+      if (k === 'o' && !e.shiftKey) return ed.toggleOnion();
+      // brush size with { and } (Shift + [ ])
+      if (ed.ui.tool === 'brush' && (e.key === '{' || e.key === '}')) return ed.setBrush({ size: ed.ui.brush.size * (e.key === '}' ? 1.25 : 0.8) });
       if (e.key === 'PageUp' || e.key === 'PageDown') { e.preventDefault(); return ed.switchScene(ed.scene + (e.key === 'PageUp' ? -1 : 1)); }
     };
     const up = (e: KeyboardEvent) => {

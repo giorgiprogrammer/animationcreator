@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Diamond, Music, Pause, Play, Repeat, SkipBack, SkipForward, Trash2, Volume2, VolumeX } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Diamond, Ghost, Music, Pause, Play, Repeat, SkipBack, SkipForward, Trash2, Volume2, VolumeX } from 'lucide-react';
 import { useState } from 'react';
 import { FPS_OPTIONS } from '../../core/model';
 import type { Fps } from '../../core/types';
@@ -51,6 +51,18 @@ export function TransportBar() {
           aria-label={ui.mute ? 'Unmute' : 'Mute'} aria-pressed={ui.mute}>{ui.mute ? <VolumeX size={16} /> : <Volume2 size={16} />}</button>
       )}
       <TimeReadout />
+      <button className={'ib' + (ui.onion.on ? ' on' : '')} onClick={ed.toggleOnion} title="Onion skin (O): the moments before (red) and after (green)" aria-label="Onion skin" aria-pressed={ui.onion.on}><Ghost size={16} /></button>
+      {ui.onion.on && (
+        <span className="onion-opts">
+          <select value={String(ui.onion.mode)} onChange={(e) => ed.setOnion({ mode: e.target.value === 'keys' ? 'keys' : +e.target.value })} aria-label="Onion skin shows" title="Which moments the ghosts show">
+            <option value="keys">keys</option>
+            {[1, 2, 3, 5, 10].map((n) => <option key={n} value={n}>every {n}f</option>)}
+          </select>
+          <select value={ui.onion.count} onChange={(e) => ed.setOnion({ count: +e.target.value })} aria-label="Ghosts each side" title="Ghosts on each side">
+            {[1, 2, 3].map((n) => <option key={n} value={n}>×{n}</option>)}
+          </select>
+        </span>
+      )}
       <div className="sep" />
       <label className="mini">FPS
         <select value={doc.fps} onChange={(e) => ed.act(() => ed.setDocProp('fps', +e.target.value as Fps))}>

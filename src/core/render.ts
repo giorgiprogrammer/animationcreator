@@ -27,6 +27,15 @@ export function drawLayers(c: CanvasRenderingContext2D, doc: Doc, t: number, ov?
   }
 }
 
+/** Draw only layers `ids` (null = all) at time `t`: onion-skin ghosts. */
+export function drawSome(c: CanvasRenderingContext2D, doc: Doc, t: number, ids: ReadonlySet<string> | null) {
+  const pl = placeAll(doc, t);
+  for (let i = doc.layers.length - 1; i >= 0; i--) {
+    const L = doc.layers[i], p = pl.get(L.id)!;
+    if (p.visible && (!ids || ids.has(L.id))) drawPlaced(c, p);
+  }
+}
+
 /** A layer's own drawing, in its local (geometry) space. */
 function drawShape(c: CanvasRenderingContext2D, L: Layer, S: LayerState) {
   const P = L.props;

@@ -1,5 +1,5 @@
 import {
-  Download, FilePlus, ImagePlus, MonitorPlay, Music, Video, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
+  Brush, Download, FilePlus, ImagePlus, MonitorPlay, Music, Video, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
   SlidersHorizontal, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -17,6 +17,7 @@ const TOOLS: [Tool, LucideIcon, string][] = [
   ['star', TYPE_ICONS.star, 'Star (S)'],
   ['text', TYPE_ICONS.text, 'Text (T)'],
   ['pen', PenTool, 'Pen / path (P)'],
+  ['brush', Brush, 'Brush (B) · Alt erases'],
   ['hand', Hand, 'Hand / pan (H, or hold Space)'],
 ];
 

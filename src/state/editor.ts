@@ -1,18 +1,22 @@
 import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, normalizeProject, PALETTE, projectOf, syncScenes, TRANSITIONS } from '../core/model';
 import { transOf } from '../core/program';
+import { strokeOutline, type Sample } from '../core/brush';
 import { onAssetChange, getAsset } from '../core/assets';
 import { characterDoc } from '../core/demoCharacter';
 import { audioSig, audioTime, bufferFor, playAudio, scrubAudio, setMuted, sourceDur, stopAudio, unlockAudio } from '../core/audio';
 import { frameLoudness, shapeFrames } from '../core/lipsync';
-import { cropOf, pictureRect, type Bounds } from '../core/geometry';
-import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, type Mat } from '../core/mat';
-import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, lockedIn, orderLayers, parentMat, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
-import { animProps, EFFECT_KEYS, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
+import { cropOf, geom, pictureRect, pointInPath, pointInStroke, type Bounds } from '../core/geometry';
+import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, scaleOf, type Mat } from '../core/mat';
+import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, lockedIn, orderLayers, parentMat, placeAll, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
+import { animProps, EFFECT_KEYS, hasAnim, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
 import type { AnimKey, Asset, AudioClip, Bz, Project, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
-export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'hand';
+export type Tool = 'select' | 'rect' | 'ellipse' | 'star' | 'text' | 'pen' | 'brush' | 'hand';
+export interface BrushOpts { size: number; color: string; pressure: boolean; erase: boolean; steady: number; hold: number }
+/** Onion skin: ghosts of the moments around the playhead; mode 'keys' = the neighbouring keyframes, a number = every n frames. */
+export interface OnionOpts { on: boolean; mode: 'keys' | number; count: number }
 export type ExportTab = 'json' | 'svg' | 'css' | 'webm';
 export interface KeyEntry { L: Layer; p: AnimKey; k: Keyframe }
 
@@ -53,6 +57,12 @@ export interface UIState {
   exportTab: ExportTab | null;
   /** the movie player (all scenes) is open */
   movie: boolean;
+  brush: BrushOpts;
+  /** the stroke being drawn (world units) */
+  stroke: Sample[] | null;
+  /** group that receives brush strokes */
+  drawTarget: string | null;
+  onion: OnionOpts;
   toast: { msg: string; id: number } | null;
 }
 
@@ -120,6 +130,8 @@ class Editor {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
       pen: null, editPath: null, editPt: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
+      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, steady: 0.45, hold: 2 }, stroke: null, drawTarget: null,
+      onion: { on: false, mode: 'keys', count: 1 },
     };
   }
 
@@ -256,6 +268,8 @@ class Editor {
    */
   swapPreview = () => {
     const m = new Map<string, string>();
+    // playback shows the real animation; when stopped, a selected part is shown so it can be edited
+    if (this.ui.playing) return m;
     for (const L of this.selLayers()) {
       let C = L;
       for (const G of ancestors(this.doc, L)) {
@@ -304,8 +318,9 @@ class Editor {
     }
   }
   setTime = (t: number) => {
-    this.ui.time = clamp(this.frameT(t), 0, this.doc.duration);
+    this.ui.time = clamp(this.frameT(Number.isFinite(t) ? t : this.ui.time), 0, this.doc.duration);
     this.checkFrame(true);
+    this.followFrame();
     if (this.ui.playing) this.syncAudio(true);
     else if (this.doc.audio.length) scrubAudio(this.doc, this.curT(), Math.max(1 / this.doc.fps, 0.06));
   };
@@ -315,6 +330,7 @@ class Editor {
     this.ui.playing = p;
     this.changed();
     this.checkFrame(true);
+    this.followFrame();
     this.syncAudio(true);
   };
   togglePlay = () => this.setPlaying(!this.ui.playing);
@@ -1157,6 +1173,188 @@ class Editor {
     this.project.name = String(name).slice(0, 80);
     this.changed();
     this.autosave();
+  };
+
+  /* ---------- brush, frame-by-frame, onion skin ---------- */
+  setBrush = (patch: Partial<BrushOpts>) => {
+    const b = this.ui.brush;
+    if (patch.size !== undefined) b.size = clamp(num(patch.size, 1), 0.5, 200);
+    if (patch.color !== undefined && isHex(patch.color)) b.color = patch.color.toLowerCase();
+    if (patch.pressure !== undefined) b.pressure = !!patch.pressure;
+    if (patch.erase !== undefined) b.erase = !!patch.erase;
+    if (patch.steady !== undefined) b.steady = clamp(patch.steady, 0, 0.9);
+    if (patch.hold !== undefined) b.hold = clamp(Math.round(patch.hold), 1, 12);
+    this.changed();
+  };
+  private layerName(base: string) {
+    const names = new Set(this.doc.layers.map((l) => l.name));
+    let n = 1;
+    while (names.has(`${base} ${n}`)) n++;
+    return `${base} ${n}`;
+  }
+  /** Put `L` first inside group `G` (or at the top of the scene). */
+  private insertTop(L: Layer, G: Layer | null) {
+    if (G) {
+      L.parent = G.id;
+      this.doc.layers.splice(this.doc.layers.indexOf(G) + 1, 0, L);
+    } else this.doc.layers.unshift(L);
+  }
+  private canDrawIn = (G: Layer | null | undefined): G is Layer =>
+    !!G && G.type === 'group' && !G.props.swapMode && !this.isLocked(G) && this.shown(G);
+  /** The group a new stroke goes into: the current drawing, a selected group (or the part a swap group shows), else a new "Drawing". */
+  private drawingTarget(cx: number, cy: number): Layer {
+    let G = this.ui.drawTarget ? this.byId(this.ui.drawTarget) : null;
+    if (!this.canDrawIn(G)) {
+      const P = this.primary();
+      if (P?.type === 'group' && P.props.swapMode) {
+        const s = shownChild(this.doc, P, this.curT(), this.swapPreview());
+        G = s ? this.byId(s) : null;
+      } else G = P;
+    }
+    if (!this.canDrawIn(G)) {
+      G = mkLayer('group', { x: num(cx, 1), y: num(cy, 1), fill: '#99a0ab' }, this.layerName('Drawing'));
+      this.insertTop(G, null);
+      this.ui.folded.add(G.id);
+    }
+    this.ui.drawTarget = G.id;
+    return G;
+  }
+  /** Turn the drawn samples into a filled stroke layer in the current drawing. */
+  commitStroke = (samples: Sample[]) => {
+    const B = this.ui.brush, out = strokeOutline(samples, B.size, B.pressure);
+    if (out.length < 3) return;
+    const xs = out.map((p) => p[0]), ys = out.map((p) => p[1]);
+    let G: Layer | null = null;
+    this.act(() => {
+      G = this.drawingTarget((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2);
+      // into the drawing's own space, so strokes stay put however the drawing is moved or animated
+      const Mi = inv(this.worldMat(G)) ?? ID, loc = out.map((p) => apply(Mi, p[0], p[1]));
+      const lx = loc.map((p) => p[0]), ly = loc.map((p) => p[1]);
+      const cx = (Math.min(...lx) + Math.max(...lx)) / 2, cy = (Math.min(...ly) + Math.max(...ly)) / 2;
+      const L = mkLayer('path', {
+        x: num(cx, 2), y: num(cy, 2), pts: loc.map((p): Pt2 => [num(p[0] - cx, 2), num(p[1] - cy, 2)]),
+        closed: true, smooth: false, fill: B.color, strokeWidth: 0,
+      }, `Stroke ${kidsOf(this.doc, G.id).length + 1}`);
+      this.insertTop(L, G);
+    });
+    if (G && !this.ui.sel.includes((G as Layer).id)) this.setSel([(G as Layer).id]);
+  };
+  /** Eraser: remove the strokes (path layers) under world point (x, y). Call inside begin/end. */
+  eraseAt = (x: number, y: number) => {
+    const r = Math.max(2, this.ui.brush.size / 2), pl = placeAll(this.doc, this.curT(), this.swapPreview()), gone = new Set<string>();
+    for (const L of this.doc.layers) {
+      if (L.type !== 'path') continue;
+      const p = pl.get(L.id)!, Mi = p.visible && !p.locked ? inv(p.M) : null;
+      if (!Mi) continue;
+      const [lx, ly] = apply(Mi, x, y), g = geom(L), k = Math.max(scaleOf(p.M), 1e-3);
+      if ((L.props.closed && pointInPath(g.path, lx, ly)) || pointInStroke(g.path, lx, ly, (r * 2) / k + L.props.strokeWidth)) gone.add(L.id);
+    }
+    if (!gone.size) return false;
+    this.doc.layers = this.doc.layers.filter((l) => !gone.has(l.id));
+    this.pruneSel();
+    this.changed();
+    return true;
+  };
+  /**
+   * Drawing frame by frame: when the playhead moves, a selected frame of a swap group gives way to
+   * the frame shown there, so the stage shows (and the brush draws into) the frame at the playhead.
+   */
+  private followFrame() {
+    if (this.ui.tool !== 'brush' || this.ui.playing || this.ui.sel.length !== 1) return;
+    const P = this.primary(), S = P?.parent ? this.byId(P.parent) : null;
+    if (!P || !S?.props.swapMode) return;
+    const id = shownChild(this.doc, S, this.curT());
+    if (!id || id === P.id) return;
+    if (this.ui.drawTarget === P.id) this.ui.drawTarget = id;
+    this.setSel([id]);
+  }
+  /** The next stroke starts a new drawing. */
+  newDrawing = () => {
+    this.ui.drawTarget = null;
+    this.setSel([]);
+    if (this.ui.tool !== 'brush') this.setTool('brush');
+    this.toast('The next stroke starts a new drawing');
+  };
+  /**
+   * Frame-by-frame: a new empty drawing inside a swap group, shown from the playhead on.
+   * When the current drawing already has strokes, the playhead first moves on by the hold (frames per drawing).
+   */
+  newFrame = () => {
+    this.pauseIfPlaying();
+    const cur = this.ui.drawTarget ? this.byId(this.ui.drawTarget) : null, P = this.primary();
+    const parentOf = (L: Layer | null | undefined) => (L?.parent ? this.byId(L.parent) : undefined);
+    let S = [parentOf(cur), P, parentOf(P)].find((g) => g?.type === 'group' && g.props.swapMode && !this.isLocked(g)) ?? null;
+    const fps = this.doc.fps;
+    if (S) {
+      const shown = shownChild(this.doc, S, this.curT());
+      if (shown && kidsOf(this.doc, shown).length) this.setTime(Math.min(this.doc.duration, this.curT() + this.ui.brush.hold / fps));
+    }
+    const t = this.curT();
+    let F: Layer | null = null;
+    this.act(() => {
+      if (!S) {
+        S = mkLayer('group', { x: this.doc.width / 2, y: this.doc.height / 2, swapMode: true, fill: '#99a0ab' }, this.layerName('Frames'));
+        this.insertTop(S, null);
+      }
+      F = mkLayer('group', { x: 0, y: 0, fill: '#99a0ab' }, `Frame ${kidsOf(this.doc, S.id).length + 1}`);
+      this.insertTop(F, S);
+      this.ui.folded.add(F.id);
+      if (!S.tracks.swap?.length && !S.props.swap) S.props.swap = F.id;
+      this.upsertKey(S, 'swap', t, F.id);
+      this.ui.drawTarget = F.id;
+    });
+    if (!F) return;
+    const f = F as Layer;
+    this.setSel([f.id]);
+    if (this.ui.tool !== 'brush') this.setTool('brush');
+    if (!this.ui.onion.on) this.ui.onion.on = true;
+    this.changed();
+    this.toast(`${f.name} at frame ${Math.round(t * fps)} · draw it · onion skin shows the frames around it · New frame again moves on ${this.ui.brush.hold} frame${this.ui.brush.hold > 1 ? 's' : ''}`);
+  };
+
+  setOnion = (patch: Partial<OnionOpts>) => {
+    Object.assign(this.ui.onion, patch);
+    this.ui.onion.count = clamp(Math.round(this.ui.onion.count), 1, 3);
+    this.changed();
+  };
+  toggleOnion = () => {
+    this.setOnion({ on: !this.ui.onion.on });
+    this.toast(this.ui.onion.on ? 'Onion skin: red = before, green = after (O)' : 'Onion skin off');
+  };
+  /** What the onion skin shows: the selection (a part of a swap group counts as the whole group), else everything that moves. */
+  private onionSubjects(): Layer[] {
+    const sel = this.selLayers();
+    if (sel.length) return [...new Set(sel.map((L) => ancestors(this.doc, L).find((g) => g.props.swapMode) ?? L))];
+    return this.doc.layers.filter((L) => !L.parent && [L, ...descendants(this.doc, L.id)].some((l) => hasAnim(l)));
+  }
+  /** Layer ids the ghosts draw. */
+  onionIds = (): Set<string> => {
+    const ids = new Set<string>();
+    for (const L of this.onionSubjects()) {
+      ids.add(L.id);
+      for (const d of descendants(this.doc, L.id)) ids.add(d.id);
+    }
+    return ids;
+  };
+  /** Ghost moments: d < 0 before the playhead, d > 0 after (1 = nearest). */
+  onionFrames = (): { t: number; d: number }[] => {
+    const o = this.ui.onion, t = this.curT(), D = this.doc.duration, fps = this.doc.fps, out: { t: number; d: number }[] = [];
+    if (o.mode === 'keys') {
+      const all: number[] = [];
+      for (const S of this.onionSubjects())
+        for (const L of [S, ...descendants(this.doc, S.id), ...ancestors(this.doc, S)])
+          for (const tr of Object.values(L.tracks)) for (const k of tr!) all.push(k.t);
+      const eps = 0.5 / fps, ts = all.sort((a, b) => a - b).filter((x, i, a) => !i || x - a[i - 1] > 1e-6);
+      ts.filter((x) => x < t - eps).reverse().slice(0, o.count).forEach((x, i) => out.push({ t: x, d: -(i + 1) }));
+      ts.filter((x) => x > t + eps).slice(0, o.count).forEach((x, i) => out.push({ t: x, d: i + 1 }));
+    } else {
+      for (let k = 1; k <= o.count; k++) {
+        const a = t - (k * o.mode) / fps, b = t + (k * o.mode) / fps;
+        if (a >= -1e-6) out.push({ t: Math.max(0, a), d: -k });
+        if (b <= D + 1e-6) out.push({ t: Math.min(D, b), d: k });
+      }
+    }
+    return out;
   };
 
   /* ---------- whole document ---------- */

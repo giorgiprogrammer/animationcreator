@@ -2,7 +2,8 @@ import { imageFor } from '../../core/assets';
 import { pictureRect } from '../../core/geometry';
 import { apply, type Mat } from '../../core/mat';
 import { numAt } from '../../core/props';
-import { drawLayers, drawPlaced } from '../../core/render';
+import { drawLayers, drawPlaced, drawSome } from '../../core/render';
+import { strokeOutline } from '../../core/brush';
 import { activeCamera, cameraView, cornersOf, placeAll } from '../../core/scene';
 import type { Layer, Pt } from '../../core/types';
 import { clamp } from '../../core/util';
@@ -177,6 +178,64 @@ function drawRulers(c: CanvasRenderingContext2D) {
   c.lineTo(R + 0.5, VH);
   c.stroke();
   c.restore();
+}
+
+let ghost: HTMLCanvasElement | null = null;
+
+/** Onion skin: the moments before (red) and after (green) the playhead, faint, over the current frame. */
+function drawOnion(c: CanvasRenderingContext2D) {
+  const frames = ed.onionFrames().sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+  if (!frames.length) return;
+  const ids = ed.onionIds(), W = c.canvas.width, H = c.canvas.height, M = c.getTransform();
+  ghost ??= document.createElement('canvas');
+  if (ghost.width !== W || ghost.height !== H) { ghost.width = W; ghost.height = H; }
+  const g = ghost.getContext('2d')!;
+  for (const f of frames) {
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, W, H);
+    g.setTransform(M);
+    drawSome(g, ed.doc, f.t, ids);
+    // tint: keep the shapes, colour them
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalCompositeOperation = 'source-atop';
+    g.fillStyle = f.d < 0 ? 'rgb(255,80,100)' : 'rgb(70,220,150)';
+    g.fillRect(0, 0, W, H);
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalAlpha = 0.42 / Math.abs(f.d);
+    c.drawImage(ghost, 0, 0);
+    c.restore();
+  }
+}
+
+/** The stroke being drawn and the brush / eraser outline under the pointer. */
+function drawBrush(c: CanvasRenderingContext2D) {
+  const { ui } = ed, B = ui.brush;
+  if (ui.stroke) {
+    const out = strokeOutline(ui.stroke, B.size, B.pressure);
+    if (out.length > 2) {
+      c.save();
+      c.beginPath();
+      out.forEach(([x, y], i) => { const p = ed.toScreen(x, y); if (i) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y); });
+      c.closePath();
+      c.fillStyle = B.color;
+      c.fill();
+      c.restore();
+    }
+  }
+  if (ui.tool === 'brush' && ui.mouse && !ui.stroke) {
+    c.save();
+    c.beginPath();
+    c.arc(ui.mouse.x, ui.mouse.y, Math.max(1.5, (B.size / 2) * ui.zoom), 0, Math.PI * 2);
+    c.lineWidth = 1;
+    if (B.erase) {
+      c.setLineDash([3, 3]);
+      c.strokeStyle = '#ff8a8a';
+    } else c.strokeStyle = 'rgba(255,255,255,.75)';
+    c.stroke();
+    c.restore();
+  }
 }
 
 function drawOverlay(c: CanvasRenderingContext2D, t: number) {
@@ -385,6 +444,7 @@ export function drawStage(c: CanvasRenderingContext2D) {
   if (camView) c.transform(...cameraView(doc, t));
   else if (ui.grid) drawGrid(c);
   drawLayers(c, doc, t, camView ? undefined : ed.swapPreview());
+  if (ui.onion.on && !camView) drawOnion(c);
   c.restore();
   const a = ed.toScreen(0, 0), z = ui.zoom;
   c.save();
@@ -407,6 +467,7 @@ export function drawStage(c: CanvasRenderingContext2D) {
   } else {
     drawCamera(c, t);
     drawOverlay(c, t);
+    drawBrush(c);
   }
   if (ui.rulers) drawRulers(c);
 }
