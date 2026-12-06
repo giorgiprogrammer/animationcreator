@@ -29,6 +29,15 @@ export interface WandOpts { tol: number; contiguous: boolean; grow: number }
 /** A pinned part held at a point while the body above it moves. */
 export interface Hold { P: Layer; local: Pt2; target: Pt2; chain: Layer[] }
 export interface BrushOpts { size: number; color: string; pressure: boolean; erase: boolean; steady: number; hold: number }
+/** The Help window's language: the one picked before, else Georgian. */
+function helpLang(): 'ka' | 'en' {
+  try {
+    const v = localStorage.getItem('ms-help-lang');
+    if (v === 'ka' || v === 'en') return v;
+  } catch { /* blocked */ }
+  return 'ka';
+}
+
 /** Onion skin: ghosts of the moments around the playhead; mode 'keys' = the neighbouring keyframes, a number = every n frames. */
 export interface OnionOpts { on: boolean; mode: 'keys' | number; count: number }
 export type ExportTab = 'json' | 'svg' | 'css' | 'video';
@@ -58,6 +67,10 @@ export interface UIState {
   /** mesh editing: a dragged point pulls its neighbours too */
   meshSoft: boolean;
   wand: WandOpts;
+  /** the Help window: the topic shown (null = closed); the guided tour: the step lit up; the guide's language */
+  help: string | null;
+  tour: { i: number; back: string | null } | null;
+  helpLang: 'ka' | 'en';
   /** weight painting: the picture whose bone weights are painted, the column painted (a bone, or the last: stay still), and the brush */
   weightPic: string | null;
   weightCol: number;
@@ -165,7 +178,7 @@ class Editor {
     this.ui = {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
-      pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, weightPic: null, weightCol: 0, wpaint: { mode: 'add', size: 60, strength: 0.5 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
+      pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, help: null, tour: null, helpLang: helpLang(), weightPic: null, weightCol: 0, wpaint: { mode: 'add', size: 60, strength: 0.5 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
       brush: { size: 6, color: '#ffffff', pressure: true, erase: false, steady: 0.45, hold: 2 }, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
       bones: { chain: 2, mode: 'pose' }, boneDraw: null, ikHover: null,
@@ -2474,6 +2487,36 @@ class Editor {
   loadCharacterDemo = () => this.replaceDoc(characterDoc(), 'Character demo: double-click the character to step into its groups');
 
   /* ---------- tools, pen ---------- */
+  /* ---------- help ---------- */
+  openHelp = (topic = this.ui.help ?? 'start') => {
+    this.ui.tour = null;
+    this.ui.help = topic;
+    try { localStorage.setItem('ms-help-seen', '1'); } catch { /* blocked */ }
+    this.changed();
+  };
+  closeHelp = () => { this.ui.help = null; this.changed(); };
+  setHelpLang = (l: 'ka' | 'en') => {
+    this.ui.helpLang = l;
+    try { localStorage.setItem('ms-help-lang', l); } catch { /* blocked */ }
+    this.changed();
+  };
+  /** Light up part of the window, step i of the tour; `back` = the Help topic to return to. */
+  startTour = (i = 0, back: string | null = null) => {
+    this.ui.help = null;
+    this.ui.showLayers = this.ui.showInsp = true;
+    if (this.ui.exportTab) this.closeExport();
+    this.ui.tour = { i, back };
+    try { localStorage.setItem('ms-help-seen', '1'); } catch { /* blocked */ }
+    this.changed();
+  };
+  tourGo = (i: number) => { if (this.ui.tour) { this.ui.tour = { ...this.ui.tour, i }; this.changed(); } };
+  endTour = (toHelp = false) => {
+    const back = this.ui.tour?.back ?? null;
+    this.ui.tour = null;
+    if (toHelp) this.ui.help = back ?? 'start';
+    this.changed();
+  };
+
   setTool = (t: Tool) => {
     if (this.ui.tool === 'pen' && t !== 'pen' && this.ui.pen) this.finishPen(false);
     if (t !== 'bone' && this.ui.boneDraw) this.finishBones();

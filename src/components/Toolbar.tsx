@@ -1,6 +1,6 @@
 import {
   Brush, ClipboardPaste, Copy, Download, FilePlus, Film, Scissors, ImagePlus, MonitorPlay, Music, Video, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
-  SlidersHorizontal, Undo2, ZoomIn, ZoomOut, Package, Bone, WandSparkles, type LucideIcon,
+  SlidersHorizontal, Undo2, ZoomIn, ZoomOut, Package, Bone, WandSparkles, CircleHelp, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ed, type Tool } from '../state/editor';
@@ -23,6 +23,11 @@ const TOOLS: [Tool, LucideIcon, string][] = [
   ['bone', Bone, 'Bones (J): drag a hand or a foot and the arm or leg bends'],
   ['hand', Hand, 'Hand / pan (H, or hold Space)'],
 ];
+
+/** Has the Help window been opened on this computer? Until then its button glows. */
+const helpSeen = () => {
+  try { return !!localStorage.getItem('ms-help-seen'); } catch { return true; }
+};
 
 export const openFileRef: { current: (() => void) | null } = { current: null };
 
@@ -119,6 +124,7 @@ export function Toolbar() {
       <div className="sep" />
       <button className={'ib' + (ui.showLayers ? ' on' : '')} onClick={() => ed.toggle('showLayers')} title="Show / hide layers panel" aria-label="Toggle layers panel"><Layers size={16} /></button>
       <button className={'ib' + (ui.showInsp ? ' on' : '')} onClick={() => ed.toggle('showInsp')} title="Show / hide inspector" aria-label="Toggle inspector"><SlidersHorizontal size={16} /></button>
+      <button id="help-btn" className={'btn' + (helpSeen() ? '' : ' pulse')} onClick={() => ed.openHelp()} title="Help · დახმარება (F1): where everything is and how to use it"><CircleHelp size={16} />Help</button>
       <button className="btn primary" onClick={() => ed.openExport('json')}><Download size={16} />Export</button>
     </header>
   );

@@ -28,7 +28,8 @@ export function useKeyboard() {
       const t = e.target as HTMLElement, tag = t.tagName, type = (t as HTMLInputElement).type;
       const typing = (tag === 'INPUT' && !['checkbox', 'color', 'button', 'range'].includes(type)) || tag === 'TEXTAREA' || tag === 'SELECT';
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-      if (ed.ui.exportTab || ed.ui.movie) return; // the modal handles its own keys
+      if (ed.ui.exportTab || ed.ui.movie || ed.ui.help || ed.ui.tour) return; // the modal handles its own keys
+      if (e.key === 'F1' || (e.key === '?' && !typing)) { e.preventDefault(); ed.openHelp(); return; }
       if (mod && (k === 'z' || k === 'y')) {
         if (typing && (type === 'text' || tag === 'TEXTAREA')) return;
         e.preventDefault();

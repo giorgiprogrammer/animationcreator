@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { ExportModal } from './components/ExportModal';
+import { HelpModal, Tour } from './components/help/Help';
 import { Inspector } from './components/inspector/Inspector';
 import { LayersPanel } from './components/LayersPanel';
 import { MoviePlayer } from './components/MoviePlayer';
@@ -39,6 +40,8 @@ export default function App() {
       </main>
       <Timeline />
       <ExportModal />
+      <HelpModal />
+      <Tour />
       <MoviePlayer />
       <Toast />
     </div>
