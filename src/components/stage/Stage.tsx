@@ -40,7 +40,7 @@ const TOOL_HINT: Partial<Record<Tool, string>> = {
   ellipse: 'Drag to draw an ellipse · hold Shift for a circle',
   star: 'Drag to draw a star · hold Shift to keep it even',
   text: 'Click on the stage to place a text layer',
-  brush: 'Draw · Alt + drag erases · strokes collect in one drawing · New frame for frame-by-frame',
+  brush: 'Draw · hold still at the end: a neat shape · Shift: a straight line · Alt erases · New frame for frame-by-frame',
   bucket: 'Click inside a closed area to fill it with the colour · click a fill again to recolour it · Alt+click picks a colour · Gap closes small gaps in the lines',
   lasso: 'Draw a loop round part of a drawing to cut it out · drag the picked pieces to move them · Shift adds',
   dropper: 'Click anything on the stage to pick its colour (pictures too) · Shift+click gives the colour to the selected layers',
@@ -67,7 +67,8 @@ type Drag =
   | { k: 'marquee' }
   | { k: 'lasso' }
   | { k: 'weights'; L: Layer; mode: WeightMode; last: Pt }
-  | { k: 'brush'; end: Sample }
+  | { k: 'brush'; end: Sample; moved: Pt }
+  | { k: 'symaxis' }
   | { k: 'erase'; last: Pt; cut: boolean }
   /** dragging on the motion path; Mi: artboard → the layer's parent space at that key */
   | { k: 'motion'; L: Layer; h: Exclude<MotionHit, { k: 'trail' }>; Mi: Mat; free: boolean };
@@ -285,6 +286,12 @@ export function Stage() {
   useEffect(() => {
     const cv = cvRef.current!;
     let drag: Drag | null = null;
+    // a stroke held still at its end becomes a neat shape
+    let snapTimer = 0;
+    const holdToSnap = () => {
+      clearTimeout(snapTimer);
+      snapTimer = window.setTimeout(() => { if (ed.ui.stroke) { ed.ui.strokeSnap = true; ed.redraw(); } }, 450);
+    };
     const spos = (e: { clientX: number; clientY: number }): Pt => {
       const r = cv.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -400,8 +407,15 @@ export function Stage() {
           if (cut) ed.eraseSeg(w, w);
           else ed.eraseAt(w.x, w.y);
         } else {
-          ed.ui.stroke = [{ x: w.x, y: w.y, p: pressureOf(e) }];
-          drag = { k: 'brush', end: ed.ui.stroke[0] };
+          const B = ed.ui.brush, a = ed.toScreen(ed.symAxis().x, ed.symAxis().y);
+          if (B.sym !== 'off' && Math.hypot(a.x - s.x, a.y - s.y) < 9) {
+            drag = { k: 'symaxis' };
+            return;
+          }
+          ed.ui.stroke = [{ x: w.x, y: w.y, p: pressureOf(e), t: e.timeStamp }];
+          ed.ui.strokeSnap = false;
+          drag = { k: 'brush', end: ed.ui.stroke[0], moved: s };
+          holdToSnap();
         }
         ed.redraw();
         return;
@@ -619,8 +633,16 @@ export function Stage() {
           const evs = e.getCoalescedEvents?.() ?? [];
           for (const ce of evs.length ? evs : [e]) {
             const p = spos(ce), q = ed.toWorld(p.x, p.y);
-            d.end = { x: q.x, y: q.y, p: pressureOf(ce) };
+            d.end = { x: q.x, y: q.y, p: pressureOf(ce), t: ce.timeStamp };
             st.push(steady(st[st.length - 1], d.end, ed.ui.brush.steady));
+          }
+          // Shift: a straight line from where it started
+          if (e.shiftKey) st.splice(1, st.length - 1, d.end);
+          // moving on (more than a few pixels): no longer held still
+          if (Math.hypot(s.x - d.moved.x, s.y - d.moved.y) > 4) {
+            d.moved = s;
+            if (ed.ui.strokeSnap && !e.shiftKey) ed.ui.strokeSnap = false;
+            holdToSnap();
           }
           ed.redraw();
           break;
@@ -767,6 +789,9 @@ export function Stage() {
           ed.setCropRect(d.L, d.a0, pic, l, t, r, b);
           break;
         }
+        case 'symaxis':
+          ed.setSymAxis(w);
+          break;
         case 'lasso': {
           const P = ed.ui.lasso?.pts, l = P?.[P.length - 1];
           if (P && l && Math.hypot(w.x - l[0], w.y - l[1]) * ed.ui.zoom > 2) {
@@ -800,10 +825,13 @@ export function Stage() {
         const st = ed.ui.stroke;
         ed.ui.stroke = null;
         // the smoothing lags behind: finish the line where the pointer let go
+        clearTimeout(snapTimer);
+        const snap = ed.ui.strokeSnap;
+        ed.ui.strokeSnap = false;
         if (st) {
           const q = st[st.length - 1];
           if (Math.hypot(d.end.x - q.x, d.end.y - q.y) > 0.5) st.push({ ...d.end, p: q.p });
-          ed.commitStroke(st);
+          ed.commitStroke(st, snap);
         }
       } else ed.end();
       ed.changed();

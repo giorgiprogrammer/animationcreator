@@ -1,6 +1,7 @@
 import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, normalizeProject, PALETTE, projectOf, syncScenes, TRANSITIONS } from '../core/model';
 import { transOf } from '../core/program';
-import { strokeOutline, type Sample } from '../core/brush';
+import { brushLook, smoothSamples, strokeShape, type BrushKind, type Sample } from '../core/brush';
+import { recognize, type ShapeName } from '../core/shapeAssist';
 import { onAssetChange, getAsset } from '../core/assets';
 import { fillRegion } from '../core/fill';
 import { drawPlaced } from '../core/render';
@@ -32,7 +33,14 @@ export interface WandOpts { tol: number; contiguous: boolean; grow: number }
 /** A pinned part held at a point while the body above it moves. */
 export interface Hold { P: Layer; local: Pt2; target: Pt2; chain: Layer[] }
 /** eraseMode: cut takes the eraser's path out of strokes and fills (pieces and holes stay); whole removes every line it touches */
-export interface BrushOpts { size: number; color: string; pressure: boolean; erase: boolean; eraseMode: 'cut' | 'whole'; steady: number; hold: number }
+export interface BrushOpts {
+  size: number; color: string; pressure: boolean; erase: boolean; eraseMode: 'cut' | 'whole'; steady: number; hold: number;
+  kind: BrushKind;
+  /** every stroke that looks like a line, circle, rectangle… is redrawn neatly */
+  shapes: boolean;
+  /** symmetry: mirrored across a vertical line (v), a horizontal one (h) or both */
+  sym: 'off' | 'v' | 'h' | 'vh';
+}
 /** The Help window's language: the one picked before, else Georgian. */
 function helpLang(): 'ka' | 'en' {
   try {
@@ -73,6 +81,10 @@ export interface UIState {
   wand: WandOpts;
   /** paint bucket: gaps in the lines up to this many screen pixels are closed (0: none) */
   bucketGap: number;
+  /** where the symmetry mirror is (world; null: the middle of the stage) */
+  symAxis: Pt | null;
+  /** the stroke being drawn was held still at its end: it will become a neat shape */
+  strokeSnap: boolean;
   /** the eyedropper was opened from this tool and goes back to it after one pick */
   dropBack: Tool | null;
   /** colours used lately (newest first) */
@@ -195,7 +207,7 @@ class Editor {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
       pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, help: null, tour: null, helpLang: helpLang(), weightPic: null, weightCol: 0, wpaint: { mode: 'add', size: 60, strength: 0.5 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
-      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, eraseMode: 'cut', steady: 0.45, hold: 2 }, bucketGap: 3, dropBack: null, recent: [], palOpen: false, lasso: null, lassoPoly: false, stroke: null, drawTarget: null,
+      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, eraseMode: 'cut', steady: 0.45, hold: 2, kind: 'ink', shapes: false, sym: 'off' }, symAxis: null, strokeSnap: false, bucketGap: 3, dropBack: null, recent: [], palOpen: false, lasso: null, lassoPoly: false, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
       bones: { chain: 2, mode: 'pose' }, boneDraw: null, ikHover: null,
     };
@@ -2307,6 +2319,9 @@ class Editor {
     if (patch.pressure !== undefined) b.pressure = !!patch.pressure;
     if (patch.erase !== undefined) b.erase = !!patch.erase;
     if (patch.eraseMode === 'cut' || patch.eraseMode === 'whole') b.eraseMode = patch.eraseMode;
+    if (patch.kind && ['pen', 'marker', 'ink', 'pencil', 'calli', 'soft', 'shape'].includes(patch.kind)) b.kind = patch.kind;
+    if (patch.shapes !== undefined) b.shapes = !!patch.shapes;
+    if (patch.sym && ['off', 'v', 'h', 'vh'].includes(patch.sym)) b.sym = patch.sym;
     if (patch.steady !== undefined) b.steady = clamp(patch.steady, 0, 0.9);
     if (patch.hold !== undefined) b.hold = clamp(Math.round(patch.hold), 1, 12);
     this.changed();
@@ -2344,25 +2359,69 @@ class Editor {
     this.ui.drawTarget = G.id;
     return G;
   }
-  /** Turn the drawn samples into a filled stroke layer in the current drawing. */
-  commitStroke = (samples: Sample[]) => {
-    const B = this.ui.brush, out = strokeOutline(samples, B.size, B.pressure);
-    if (out.length < 3) return;
-    const xs = out.map((p) => p[0]), ys = out.map((p) => p[1]);
+  /** Where the symmetry mirror is (world): set by dragging its handle, else the middle of the stage. */
+  symAxis = (): Pt => this.ui.symAxis ?? { x: this.doc.width / 2, y: this.doc.height / 2 };
+  setSymAxis = (p: Pt | null) => {
+    this.ui.symAxis = p && { x: num(p.x, 1), y: num(p.y, 1) };
+    this.redraw();
+  };
+  /**
+   * The stroke the samples make, as it will be drawn (world): smoothed, or snapped to a neat shape, and
+   * mirrored. `snap`: try to make a shape of it (held still at the end, or Auto shapes on).
+   */
+  strokeRings = (samples: Sample[], snap = false): { rings: Pt2[][]; shape: ShapeName | null } => {
+    const B = this.ui.brush, px = 1 / this.ui.zoom;
+    let path = samples, closed = false, shape: ShapeName | null = null;
+    if (B.kind !== 'shape' && (snap || B.shapes)) {
+      const r = recognize(samples.map((s) => [s.x, s.y]), px);
+      if (r) {
+        shape = r.name;
+        closed = r.closed;
+        // evenly along the neat shape, its corners kept
+        const v = r.pts, out: Sample[] = [], step = 3 * px;
+        for (let i = 0; i < (closed ? v.length : v.length - 1); i++) {
+          const a = v[i], b = v[(i + 1) % v.length], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+          for (let j = 0; j < n; j++) out.push({ x: a[0] + ((b[0] - a[0]) * j) / n, y: a[1] + ((b[1] - a[1]) * j) / n, p: 1 });
+        }
+        if (!closed) out.push({ x: v[v.length - 1][0], y: v[v.length - 1][1], p: 1 });
+        path = out;
+      }
+    }
+    if (!shape) path = smoothSamples(samples, B.steady, px, B.kind === 'shape');
+    // the mirror images
+    const sets = [path], c = this.symAxis(), fx = (s: Sample) => ({ ...s, x: 2 * c.x - s.x }), fy = (s: Sample) => ({ ...s, y: 2 * c.y - s.y });
+    if (B.sym === 'v' || B.sym === 'vh') sets.push(path.map(fx));
+    if (B.sym === 'h' || B.sym === 'vh') sets.push(path.map(fy));
+    if (B.sym === 'vh') sets.push(path.map((s) => fx(fy(s))));
+    const opts = { size: B.size, kind: B.kind, pressure: B.pressure, closed, px };
+    const shapes = sets.map((s) => strokeShape(s, opts)).filter((s) => s.length && s[0].length >= 3);
+    if (shapes.length < 2) return { rings: shapes[0] ?? [], shape };
+    // a stroke and its mirror images: one layer (what overlaps on the axis joins)
+    return { rings: joinShapes(unionShapes(shapes, 0.05 * px * px)), shape };
+  };
+  /** Turn the drawn samples into a filled stroke layer in the current drawing (`snap`: as a neat shape, if it is one). */
+  commitStroke = (samples: Sample[], snap = false) => {
+    const B = this.ui.brush, { rings, shape } = this.strokeRings(samples, snap);
+    if (!rings.length || rings[0].length < 3) return;
+    const all = rings.flat(), xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
+    const look = brushLook(B.kind, B.size);
     let G: Layer | null = null;
     this.act(() => {
       G = this.drawingTarget((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2);
       // into the drawing's own space, so strokes stay put however the drawing is moved or animated
-      const Mi = inv(this.worldMat(G)) ?? ID, loc = out.map((p) => apply(Mi, p[0], p[1]));
-      const lx = loc.map((p) => p[0]), ly = loc.map((p) => p[1]);
+      const Mi = inv(this.worldMat(G)) ?? ID, loc = rings.map((r) => r.map((p) => apply(Mi, p[0], p[1])));
+      const fl = loc.flat(), lx = fl.map((p) => p[0]), ly = fl.map((p) => p[1]);
       const cx = (Math.min(...lx) + Math.max(...lx)) / 2, cy = (Math.min(...ly) + Math.max(...ly)) / 2;
+      const rel = (r: number[][]) => r.map((p): Pt2 => [num(p[0] - cx, 2), num(p[1] - cy, 2)]);
+      const k = scaleOf(this.worldMat(G)) || 1;
       const L = mkLayer('path', {
-        x: num(cx, 2), y: num(cy, 2), pts: loc.map((p): Pt2 => [num(p[0] - cx, 2), num(p[1] - cy, 2)]),
-        closed: true, smooth: false, fill: B.color, strokeWidth: 0,
-      }, `Stroke ${kidsOf(this.doc, G.id).length + 1}`);
+        x: num(cx, 2), y: num(cy, 2), pts: rel(loc[0]), subs: loc.slice(1).map(rel),
+        closed: true, smooth: false, fill: B.color, strokeWidth: 0, opacity: look.opacity, blur: num(look.blur / k, 1),
+      }, `${B.kind === 'shape' ? 'Shape' : 'Stroke'} ${kidsOf(this.doc, G.id).length + 1}`);
       this.insertTop(L, G);
     });
     this.useColor(B.color);
+    if (shape) this.toast(`Neat ${shape} · Ctrl+Z gives back the line as drawn`);
     if (G && !this.ui.sel.includes((G as Layer).id)) this.setSel([(G as Layer).id]);
   };
   /** Eraser: remove the strokes (path layers) under world point (x, y). Call inside begin/end. */

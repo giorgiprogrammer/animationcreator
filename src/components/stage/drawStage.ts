@@ -3,7 +3,7 @@ import { pictureRect } from '../../core/geometry';
 import { apply, type Mat } from '../../core/mat';
 import { numAt } from '../../core/props';
 import { drawLayers, drawPlaced, drawSome } from '../../core/render';
-import { strokeOutline } from '../../core/brush';
+import { brushLook, kindWidth } from '../../core/brush';
 import { drawMotion } from './motionPath';
 import { drawBoneDraft, drawBones, drawPins } from './bonesView';
 import { isBone } from '../../core/bones';
@@ -216,13 +216,37 @@ function drawOnion(c: CanvasRenderingContext2D) {
 /** The stroke being drawn and the brush / eraser outline under the pointer. */
 function drawBrush(c: CanvasRenderingContext2D) {
   const { ui } = ed, B = ui.brush;
+  // symmetry: the mirror line(s), and the handle that moves them
+  if (ui.tool === 'brush' && !B.erase && B.sym !== 'off') {
+    const a = ed.toScreen(ed.symAxis().x, ed.symAxis().y);
+    c.save();
+    c.strokeStyle = 'rgba(91,140,255,.75)';
+    c.lineWidth = 1;
+    c.setLineDash([6, 5]);
+    c.beginPath();
+    if (B.sym !== 'h') { c.moveTo(a.x + 0.5, 0); c.lineTo(a.x + 0.5, ed.view.h); }
+    if (B.sym !== 'v') { c.moveTo(0, a.y + 0.5); c.lineTo(ed.view.w, a.y + 0.5); }
+    c.stroke();
+    c.setLineDash([]);
+    c.fillStyle = ACC;
+    c.strokeStyle = '#fff';
+    c.beginPath();
+    c.arc(a.x, a.y, 6, 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+    c.restore();
+  }
   if (ui.stroke) {
-    const out = strokeOutline(ui.stroke, B.size, B.pressure);
-    if (out.length > 2) {
+    const { rings } = ed.strokeRings(ui.stroke, ui.strokeSnap), look = brushLook(B.kind, B.size);
+    if (rings.length && rings[0].length > 2) {
       c.save();
       c.beginPath();
-      out.forEach(([x, y], i) => { const p = ed.toScreen(x, y); if (i) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y); });
-      c.closePath();
+      for (const r of rings) {
+        r.forEach(([x, y], i) => { const p = ed.toScreen(x, y); if (i) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y); });
+        c.closePath();
+      }
+      c.globalAlpha = look.opacity;
+      if (look.blur) c.filter = `blur(${(look.blur * ui.zoom).toFixed(1)}px)`;
       c.fillStyle = B.color;
       c.fill();
       c.restore();
@@ -231,7 +255,7 @@ function drawBrush(c: CanvasRenderingContext2D) {
   if (ui.tool === 'brush' && ui.mouse && !ui.stroke) {
     c.save();
     c.beginPath();
-    c.arc(ui.mouse.x, ui.mouse.y, Math.max(1.5, (B.size / 2) * ui.zoom), 0, Math.PI * 2);
+    c.arc(ui.mouse.x, ui.mouse.y, Math.max(1.5, ((B.erase ? B.size : kindWidth(B.kind, B.size)) / 2) * ui.zoom), 0, Math.PI * 2);
     c.lineWidth = 1;
     if (B.erase) {
       c.setLineDash([3, 3]);
