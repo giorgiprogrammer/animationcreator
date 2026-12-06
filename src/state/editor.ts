@@ -1,7 +1,8 @@
 import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, PALETTE } from '../core/model';
 import { onAssetChange, getAsset } from '../core/assets';
 import { characterDoc } from '../core/demoCharacter';
-import { audioSig, audioTime, playAudio, scrubAudio, setMuted, sourceDur, stopAudio, unlockAudio } from '../core/audio';
+import { audioSig, audioTime, bufferFor, playAudio, scrubAudio, setMuted, sourceDur, stopAudio, unlockAudio } from '../core/audio';
+import { frameLoudness, shapeFrames } from '../core/lipsync';
 import { cropOf, pictureRect, type Bounds } from '../core/geometry';
 import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, type Mat } from '../core/mat';
 import { ancestors, boundsOf, descendants, flatten, kidsOf, lockedIn, orderLayers, parentMat, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
@@ -948,6 +949,48 @@ class Editor {
     this.ui.mute = !this.ui.mute;
     setMuted(this.ui.mute);
     this.changed();
+  };
+
+  /**
+   * Write swap keys on mouth group `G` from the loudness of clip `clipId`.
+   * `shapes` = parts for silence, quiet, medium, loud ('' skips a level); `after` is shown when the sound ends ('' keeps what was there).
+   * Keys of G inside the clip's span are replaced.
+   */
+  lipSync = (G: Layer, clipId: string, shapes: string[], o: { gate: number; hold: number; after: string }) => {
+    const c = this.clipById(clipId), kids = new Set(kidsOf(this.doc, G.id).map((k) => k.id));
+    if (!c || !G.props.swapMode || this.isLocked(G)) return;
+    const buf = bufferFor(c.asset);
+    if (!buf) return this.toast('The sound is still loading, try again in a moment');
+    const levels = [shapes[0], ...shapes.slice(1).filter(Boolean)].filter((id) => kids.has(id));
+    if (levels.length < 2 || !shapes[0]) return this.toast('Pick a part for silence and at least one for speaking');
+    const fps = this.doc.fps, D = this.doc.duration;
+    const f0 = Math.max(0, Math.ceil(c.start * fps - 1e-6));
+    const f1 = Math.min(Math.round(D * fps), Math.floor((c.start + Math.min(c.dur, sourceDur(c) - c.offset)) * fps + 1e-6));
+    if (f1 - f0 < 2) return this.toast('The sound is not inside the scene');
+    const idx = shapeFrames(frameLoudness(buf, c, f0, f1, fps), levels.length, o);
+    const t0 = f0 / fps, tEnd = f1 / fps, eps = 1e-6;
+    let n = 0;
+    this.act(() => {
+      const had = !!G.tracks.swap?.length;
+      const before = shownChild(this.doc, G, 0) ?? '';
+      const after = o.after && kids.has(o.after) ? o.after : shownChild(this.doc, G, tEnd) ?? levels[0];
+      const tr = (G.tracks.swap ?? []).filter((k) => k.t < t0 - eps || k.t > tEnd + eps);
+      // with no keys before, the time ahead of the sound keeps showing the part it showed
+      if (!had && t0 > eps && before) tr.push(K(0, before, 'hold'));
+      let last = '';
+      idx.forEach((i, j) => {
+        const id = levels[i];
+        if (id === last) return;
+        tr.push(K(num((f0 + j) / fps, 6), id, 'hold'));
+        last = id;
+        n++;
+      });
+      if (tEnd < D - eps && after !== last) tr.push(K(num(tEnd, 6), after, 'hold'));
+      tr.sort((a, b) => a.t - b.t);
+      G.tracks.swap = tr;
+    });
+    this.ui.expanded.add(G.id);
+    this.toast(`Lip sync: ${n} mouth change${n === 1 ? '' : 's'} from ${num(t0, 2)}s to ${num(tEnd, 2)}s · play it, then fix any frame with [ ] and ◆`);
   };
 
   /* ---------- whole document ---------- */

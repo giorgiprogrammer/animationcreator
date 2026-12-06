@@ -280,3 +280,7 @@ input[type=color]::-moz-color-swatch{border:1px solid rgba(255,255,255,.18);bord
 .clip .h.r{right:0}
 .clip .h:hover{background:rgba(127,211,176,.45)}
 .tr.aud.hid .clip{opacity:.5}
+/* lip sync */
+.lipbox{margin:12px 0 4px;padding:10px;border:1px solid var(--line2);border-radius:8px;background:#171a21}
+.lipbox h5{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:6px}
+.lipbox h5 svg{color:#7fd3b0}

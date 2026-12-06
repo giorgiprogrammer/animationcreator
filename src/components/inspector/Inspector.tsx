@@ -1,7 +1,8 @@
-import { ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { AudioLines, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { sourceDur } from '../../core/audio';
+import { guessShapes } from '../../core/lipsync';
 import { cropOf } from '../../core/geometry';
 import { kidsOf, shownChild } from '../../core/scene';
 import { BZ_PRESETS, bzOf, EASE_LABEL } from '../../core/easing';
@@ -88,6 +89,7 @@ function ShapeFields({ L }: { L: Layer }) {
         <>
           <Check label="Swap group: show one part at a time" checked={P.swapMode} disabled={dis} onChange={(v) => ed.setSwapMode(L, v)} />
           {P.swapMode && <SwapPicker G={L} />}
+          {P.swapMode && <LipSyncBox G={L} />}
           <p className="note">
             {n} layer{n === 1 ? '' : 's'} inside. Moving, rotating, scaling or fading the group moves everything in it, and the parts keep
             their own animation. Double-click it on the stage to work inside it; Esc steps back out.
@@ -276,6 +278,43 @@ function SwapPicker({ G }: { G: Layer }) {
         ))}
         {!kids.length && <span className="note">Drag layers into this group in the Layers panel.</span>}
       </div>
+    </div>
+  );
+}
+
+/** Mouth keys from a sound's loudness. */
+function LipSyncBox({ G }: { G: Layer }) {
+  const kids = kidsOf(ed.doc, G.id), clips = ed.doc.audio, dis = ed.isLocked(G);
+  const [clip, setClip] = useState(() => clips[0]?.id ?? '');
+  const [shapes, setShapes] = useState<string[]>(() => guessShapes(kids));
+  const [gate, setGate] = useState(0.15);
+  const [hold, setHold] = useState(2);
+  const [after, setAfter] = useState('');
+  if (kids.length < 2) return null;
+  if (!clips.length) return <p className="note">Add a sound (♪ on the timeline) to make this mouth talk automatically.</p>;
+  const cur = clips.some((c) => c.id === clip) ? clip : clips[0].id;
+  const parts: [string, string][] = kids.map((k) => [k.id, k.name]);
+  const opt: [string, string][] = [['', '— not used —'], ...parts];
+  const setShape = (i: number) => (v: string) => setShapes((s) => s.map((x, j) => (j === i ? v : x)));
+  return (
+    <div className="lipbox">
+      <h5><AudioLines size={14} /> Lip sync from sound</h5>
+      <SelectField<string> label="Sound" value={cur} options={clips.map((c): [string, string] => [c.id, c.name])} onChange={setClip} />
+      <div className="g2">
+        <SelectField<string> label="Silence" value={shapes[0]} options={parts} onChange={setShape(0)} />
+        <SelectField<string> label="Quiet" value={shapes[1]} options={opt} onChange={setShape(1)} />
+        <SelectField<string> label="Medium" value={shapes[2]} options={opt} onChange={setShape(2)} />
+        <SelectField<string> label="Loud" value={shapes[3]} options={opt} onChange={setShape(3)} />
+        <NumField label="Silence below" value={gate} mult={100} dec={0} unit="%" min={0} max={0.9} onChange={setGate} />
+        <NumField label="Hold at least" value={hold} dec={0} int unit="f" min={1} max={12} onChange={setHold} />
+      </div>
+      <SelectField<string> label="When the sound ends" value={after} options={[['', 'Keep what was there'], ...parts]} onChange={setAfter} />
+      <button type="button" className="btn primary full" style={{ marginTop: 8 }} disabled={dis}
+        onClick={() => ed.lipSync(G, cur, shapes, { gate, hold, after })}><AudioLines size={14} /> Generate lip sync</button>
+      <p className="note">
+        Each frame picks a mouth by how loud the sound is there. It replaces this group's keys while the sound plays; Ctrl+Z undoes it.
+        Raise "Silence below" if the mouth moves during breaths, raise "Hold" if it flickers.
+      </p>
     </div>
   );
 }
