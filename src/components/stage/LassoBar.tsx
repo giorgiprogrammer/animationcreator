@@ -1,4 +1,4 @@
-import { Group, Trash2 } from 'lucide-react';
+import { Combine, Group, Trash2 } from 'lucide-react';
 import { ed } from '../../state/editor';
 import { useVersion } from '../../state/hooks';
 
@@ -15,6 +15,7 @@ export function LassoBar() {
       <span className="bb-sep" />
       <span className="bb-lbl">{n ? `${n} picked` : 'Nothing picked'}</span>
       <button className="tbtn" disabled={!n} onClick={() => ed.groupSelection()} title="Put the picked pieces in one group, to turn, resize or animate them together (Ctrl+G)"><Group size={14} /> Group</button>
+      <button className="tbtn" disabled={ed.mergeables().length < 2} onClick={ed.mergeSelection} title="Join the picked strokes of one colour into one shape (Ctrl+M)"><Combine size={14} /> Merge</button>
       <button className="tbtn" disabled={!n} onClick={ed.deleteLayers} title="Delete the picked pieces (Del)"><Trash2 size={14} /> Delete</button>
     </div>
   );

@@ -7,8 +7,46 @@ import type { Pt2 } from './types';
  * several pieces.
  */
 
-/** A shape: its outline, then its holes (wound the other way, so a plain nonzero fill leaves them empty). */
+/**
+ * A shape: its outline, then more rings. A ring wound like the outline is filled too (a merged shape can
+ * have several separate pieces); a ring wound the other way is a hole. That is how a plain nonzero fill
+ * draws it.
+ */
 export type Shape = Pt2[][];
+
+/** The shape as the clipper takes it: the pieces, minus the holes. */
+function geomOf(shape: Shape): MultiPolygon {
+  const s0 = Math.sign(area(shape[0])) || 1, outs: Ring[] = [], holes: Ring[] = [];
+  for (const r of shape) (Math.sign(area(r)) === -s0 ? holes : outs).push(r as Ring);
+  if (outs.length === 1 && !holes.length) return [[outs[0]]];
+  const solid = pc.union(...outs.map((r): Ring[] => [r]) as [Ring[], ...Ring[][]]);
+  return holes.length ? pc.difference(solid, ...holes.map((h): Ring[] => [h])) : solid;
+}
+
+/** The filled area of a shape (pieces count, holes take away). */
+const shapeArea = (shape: Shape) => {
+  const s0 = Math.sign(area(shape[0])) || 1;
+  return Math.abs(shape.reduce((s, r) => s + area(r) * s0, 0));
+};
+
+/** How many separate filled pieces a shape has. */
+export const pieceCount = (shape: Shape) => {
+  const s0 = Math.sign(area(shape[0])) || 1;
+  return shape.filter((r) => Math.sign(area(r)) !== -s0).length;
+};
+
+/** One shape from several: their pieces and holes, all in one (as `Shape` describes). */
+export function joinShapes(pieces: Shape[]): Shape {
+  if (!pieces.length) return [];
+  return [pieces[0][0], ...pieces[0].slice(1), ...pieces.slice(1).flat()];
+}
+
+/** All of `shapes` joined into one area: the pieces left, largest first. */
+export function unionShapes(shapes: Shape[], minArea = 0.5): Shape[] {
+  const gs = shapes.filter((s) => s.length && s[0].length >= 3).map(geomOf);
+  if (!gs.length) return [];
+  return tidy(gs.length === 1 ? gs[0] : pc.union(gs[0], ...gs.slice(1)), minArea).map((p) => p.s);
+}
 
 /** The eraser between two points: a circle of radius r dragged from a to b, as a polygon. */
 export function capsule(a: Pt2, b: Pt2, r: number, seg = 10): Pt2[] {
@@ -63,17 +101,17 @@ function clean(r: Pt2[]): Pt2[] {
  */
 export function cutShape(shape: Shape, cut: Pt2[], minArea = 0.5): Shape[] | null {
   if (!shape.length || shape[0].length < 3) return null;
-  const a = box(shape[0]), b = box(cut);
+  const a = box(shape.flat()), b = box(cut);
   if (b.x0 > a.x1 || b.x1 < a.x0 || b.y0 > a.y1 || b.y1 < a.y0) return null;
   let res: MultiPolygon;
   try {
-    res = pc.difference([shape as Ring[]], [cut as Ring]);
+    res = pc.difference(geomOf(shape), [cut as Ring]);
   } catch {
     return null; // a shape the clipper cannot take: leave it as it is
   }
   const pieces = tidy(res, minArea);
   // unchanged when nothing was taken
-  const before = Math.abs(area(shape[0])) - shape.slice(1).reduce((s, h) => s + Math.abs(area(h)), 0);
+  const before = shapeArea(shape);
   const after = pieces.reduce((s, p) => s + p.a - p.s.slice(1).reduce((t, h) => t + Math.abs(area(h)), 0), 0);
   if (pieces.length === 1 && Math.abs(before - after) < minArea * 0.5) return null;
   return pieces.map((p) => p.s);
@@ -99,11 +137,12 @@ function tidy(res: MultiPolygon, minArea: number): { s: Shape; a: number }[] {
  */
 export function splitShape(shape: Shape, loop: Pt2[], minArea = 0.5): { inside: Shape[]; outside: Shape[] } | null {
   if (!shape.length || shape[0].length < 3 || loop.length < 3) return null;
-  const a = box(shape[0]), b = box(loop);
+  const a = box(shape.flat()), b = box(loop);
   if (b.x0 > a.x1 || b.x1 < a.x0 || b.y0 > a.y1 || b.y1 < a.y0) return null;
   try {
-    const inside = tidy(pc.intersection([shape as Ring[]], [loop as Ring]), minArea).map((p) => p.s);
-    const outside = tidy(pc.difference([shape as Ring[]], [loop as Ring]), minArea).map((p) => p.s);
+    const g = geomOf(shape);
+    const inside = tidy(pc.intersection(g, [loop as Ring]), minArea).map((p) => p.s);
+    const outside = tidy(pc.difference(g, [loop as Ring]), minArea).map((p) => p.s);
     return { inside, outside };
   } catch {
     return null;

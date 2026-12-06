@@ -1,4 +1,4 @@
-import { Brush, CopyPlus, Eraser, Ghost, PenLine } from 'lucide-react';
+import { Brush, Combine, CopyPlus, Eraser, Ghost, PenLine } from 'lucide-react';
 import { ed } from '../../state/editor';
 import { useVersion } from '../../state/hooks';
 import { ColorTools } from './Palette';
@@ -30,6 +30,7 @@ export function BrushBar() {
         <input type="range" min={0} max={0.85} step={0.05} value={B.steady} onChange={(e) => ed.setBrush({ steady: +e.target.value })} aria-label="Smoothing" />
       </label>
       <span className="bb-sep" />
+      <button className="tbtn" onClick={ed.mergeDrawing} title="Join the strokes of the drawing (or the picked ones) into one shape per colour (Ctrl+M)"><Combine size={14} /> Merge</button>
       <button className="tbtn" onClick={ed.newDrawing} title="The next stroke starts a new drawing (its own group)">New drawing</button>
       <button className="tbtn" onClick={ed.newFrame} title="Frame-by-frame: a new empty drawing in a swap group, shown from the playhead on (moves on by the hold first)"><CopyPlus size={14} /> New frame</button>
       <label className="bb-chk" title="Frames each drawing stays on screen">hold

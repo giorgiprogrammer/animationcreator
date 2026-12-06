@@ -4,7 +4,7 @@ import { strokeOutline, type Sample } from '../core/brush';
 import { onAssetChange, getAsset } from '../core/assets';
 import { fillRegion } from '../core/fill';
 import { drawPlaced } from '../core/render';
-import { capsule, cutShape, inPoly, splitShape } from '../core/vecErase';
+import { capsule, cutShape, inPoly, joinShapes, pieceCount, splitShape, unionShapes, type Shape } from '../core/vecErase';
 import { bucketRegion, signedArea } from '../core/bucket';
 import { growMask, maskCount, maskOutline, pixelsOf, shownMask, solidPiece, wandSelect, type Mask } from '../core/wand';
 import { characterDoc } from '../core/demoCharacter';
@@ -2381,6 +2381,78 @@ class Editor {
     this.changed();
     return true;
   };
+  /* ---------- merge ---------- */
+  /** The strokes and fills Merge would join: the selected ones and those inside selected groups (top first). */
+  mergeables = (): Layer[] => {
+    const ids = new Set<string>();
+    for (const L of this.selLayers())
+      for (const X of [L, ...descendants(this.doc, L.id)]) if (this.cuttable(X) && !this.isLocked(X) && this.shown(X)) ids.add(X.id);
+    return this.doc.layers.filter((l) => ids.has(l.id));
+  };
+  /**
+   * Merge: strokes and fills of one colour become one shape (overlaps joined; separate bits stay pieces
+   * of the same layer). Each colour gets a shape of its own, in the place of the topmost stroke it is made of.
+   */
+  mergeSelection = () => {
+    const all = this.mergeables(), still = all.filter((L) => !hasAnim(L)), moving = all.length - still.length;
+    const byCol = new Map<string, Layer[]>();
+    for (const L of still) {
+      const k = L.props.fill.toLowerCase() + '|' + L.props.opacity;
+      byCol.set(k, [...(byCol.get(k) ?? []), L]);
+    }
+    const groups = [...byCol.values()].filter((g) => g.length > 1);
+    if (!groups.length) {
+      return this.toast(all.length < 2
+        ? 'Select two or more brush strokes or fills (or a whole drawing) to merge them'
+        : moving && still.length < 2 ? 'Animated strokes cannot be merged: take their keys off first'
+        : 'Nothing to merge: strokes merge with others of the same colour');
+    }
+    const pl = placeAll(this.doc, this.curT(), this.swapPreview()), made: string[] = [];
+    let n = 0;
+    this.act(() => {
+      const gone = new Set<string>();
+      for (const g of groups) {
+        // everything in world space, joined, then into the space of the topmost stroke, which stays
+        const top = g[0], world: Shape[] = g.map((L) => {
+          const M = pl.get(L.id)!.M;
+          return [L.props.pts, ...L.props.subs].map((r) => r.map(([x, y]) => apply(M, x, y) as Pt2));
+        });
+        const pieces = unionShapes(world, 0.25), Mi = inv(pl.get(top.id)!.M);
+        if (!pieces.length || !Mi) continue;
+        const loc = joinShapes(pieces).map((r) => r.map(([x, y]): Pt2 => {
+          const q = apply(Mi, x, y);
+          return [num(q[0], 2), num(q[1], 2)];
+        }));
+        top.props.pts = loc[0];
+        top.props.subs = loc.slice(1);
+        top.props.bucket = g.every((L) => L.props.bucket);
+        this.centrePiece(top);
+        for (const L of g.slice(1)) gone.add(L.id);
+        made.push(top.id);
+        n += g.length;
+      }
+      // drawings the merge took every stroke out of go too (not the frames of a frame-by-frame swap group)
+      const left = new Set<string>();
+      for (const L of this.doc.layers) if (!gone.has(L.id) && L.parent) left.add(L.parent);
+      for (const L of this.doc.layers) {
+        if (!gone.has(L.id) || !L.parent || left.has(L.parent)) continue;
+        const G = this.byId(L.parent), up = G?.parent ? this.byId(G.parent) : null;
+        if (G && G.type === 'group' && !up?.props.swapMode && !gone.has(G.id) && !made.includes(G.id)) gone.add(G.id);
+      }
+      this.doc.layers = this.doc.layers.filter((l) => !gone.has(l.id));
+      if (this.ui.drawTarget && gone.has(this.ui.drawTarget)) this.ui.drawTarget = null;
+    });
+    this.pruneSel();
+    if (!made.length) return this.toast('Those strokes could not be merged');
+    this.setSel(made);
+    this.toast(`${n} strokes merged into ${made.length} shape${made.length > 1 ? 's (one per colour)' : ''}${moving ? ` · ${moving} animated left as they are` : ''}`);
+  };
+  /** The brush bar's Merge: the picked strokes, else the whole drawing being drawn in. */
+  mergeDrawing = () => {
+    const G = this.ui.drawTarget ? this.byId(this.ui.drawTarget) : null;
+    if (this.mergeables().length < 2 && G) this.setSel([G.id]);
+    this.mergeSelection();
+  };
   /* ---------- lasso ---------- */
   setLassoPoly = (on: boolean) => {
     this.ui.lassoPoly = on;
@@ -2395,7 +2467,7 @@ class Editor {
   private centrePiece(C: Layer) {
     const P = C.props, T = C.tracks;
     if (P.rotation || P.scaleX !== 1 || P.scaleY !== 1 || P.ax || P.ay || T.x?.length || T.y?.length || T.rotation?.length || T.scaleX?.length || T.scaleY?.length) return;
-    const xs = P.pts.map((q) => q[0]), ys = P.pts.map((q) => q[1]);
+    const all = [P.pts, ...P.subs].flat(), xs = all.map((q) => q[0]), ys = all.map((q) => q[1]);
     const cx = num((Math.min(...xs) + Math.max(...xs)) / 2, 2), cy = num((Math.min(...ys) + Math.max(...ys)) / 2, 2);
     const sh = (r: Pt2[]) => r.map(([x, y]): Pt2 => [num(x - cx, 2), num(y - cy, 2)]);
     P.pts = sh(P.pts);
@@ -2431,7 +2503,8 @@ class Editor {
         const r = splitShape([L.props.pts, ...L.props.subs], loop.map(([x, y]) => apply(Mi, x, y)), 0.25 / (k * k));
         if (!r || !r.inside.length) continue;
         if (!r.outside.length) whole.push(L.id);
-        else cuts.set(L, r);
+        // what is inside and what is left: one layer each
+        else cuts.set(L, { inside: [joinShapes(r.inside)], outside: [joinShapes(r.outside)] });
         continue;
       }
       // other layers: picked when the loop goes all round them
@@ -2621,8 +2694,11 @@ class Editor {
       const p = pl.get(L.id)!, Mi = p.visible && !p.locked ? inv(p.M) : null;
       if (!Mi) continue;
       const k = Math.max(scaleOf(p.M), 1e-3), P = L.props;
-      const res = cutShape([P.pts, ...P.subs], cutW.map(([x, y]) => apply(Mi, x, y)), 0.25 / (k * k));
+      const shape = [P.pts, ...P.subs];
+      let res = cutShape(shape, cutW.map(([x, y]) => apply(Mi, x, y)), 0.25 / (k * k));
       if (!res) continue;
+      // a merged shape stays one layer, whatever is rubbed out of it
+      if (res.length > 1 && pieceCount(shape) > 1) res = [joinShapes(res)];
       hit = true;
       if (!res.length) {
         out.pop();

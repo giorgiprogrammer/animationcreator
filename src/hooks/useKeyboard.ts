@@ -48,6 +48,7 @@ export function useKeyboard() {
       }
       if (mod && k === 'v') pasteInPlace = e.shiftKey;
       if (mod && k === 'd') { e.preventDefault(); ed.duplicateLayers(); return; }
+      if (mod && k === 'm') { e.preventDefault(); ed.mergeSelection(); return; }
       if (mod && k === 'a') { e.preventDefault(); ed.selectAll(); return; }
       if (mod && k === 'g') { e.preventDefault(); if (e.shiftKey) ed.ungroupSelection(); else ed.groupSelection(); return; }
       if (mod && (e.key === ']' || e.key === '[')) { e.preventDefault(); ed.moveLayers(e.key === ']' ? -1 : 1); return; }

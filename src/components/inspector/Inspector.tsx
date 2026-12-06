@@ -1,4 +1,4 @@
-import { Brush, Eraser, Sparkles, Grid3x3, Scissors, Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Brush, Eraser, Sparkles, Grid3x3, Scissors, Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2, Combine } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { sourceDur } from '../../core/audio';
@@ -689,6 +689,7 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
       <section className="sec">
         <div className="lhead"><TypeIcon type={L.type} /><TextField label="Layer name" value={L.name} disabled={dis} onChange={(v) => ed.renameLayer(L, v)} /></div>
         {n > 1 && <p className="note">{n} layers selected · edits apply to all of them, values shown for “{L.name}”.</p>}
+        {ed.mergeables().length > 1 && <button className="btn full" onClick={ed.mergeSelection} title="Strokes and fills of one colour become one shape, each colour its own (Ctrl+M)"><Combine size={14} /> Merge {ed.mergeables().length} strokes</button>}
         {dis && <p className="note">This layer is locked. Unlock it in the Layers panel to edit.</p>}
       </section>
       {L.type === 'camera' ? <><CameraSection L={L} t={t} />{n === 1 && <MotionSection L={L} />}</> : <>
