@@ -10,9 +10,11 @@ import { audioSig, audioTime, bufferFor, playAudio, scrubAudio, setMuted, source
 import { frameLoudness, shapeFrames } from '../core/lipsync';
 import { cropOf, geom, pictureRect, pointInPath, pointInStroke, type Bounds } from '../core/geometry';
 import { apply, applyV, det, ID, inv, isIdentity, localMat, mul, scaleOf, type Mat } from '../core/mat';
-import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, lockedIn, orderLayers, parentMat, placeAll, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
+import { activeCamera, ancestors, boundsOf, descendants, flatten, kidsOf, layerMat, lockedIn, orderLayers, parentMat, placeAll, shownChild, shownIn, treeOf, worldMat } from '../core/scene';
+import { setSymbolSource, usedBy } from '../core/symbolLib';
+import { breakInstance } from '../core/symbols';
 import { animProps, EFFECT_KEYS, hasAnim, keyAt, numAt, PMAP, stateAt, valueAt } from '../core/props';
-import type { AnimKey, Asset, AudioClip, Bz, Project, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
+import type { AnimKey, Asset, AudioClip, Bz, Project, SymbolDef, Transition, Doc, Ease, Fps, Keyframe, Layer, LayerProps, Pt, Pt2, PropValue } from '../core/types';
 import { bzOf, EASE_LABEL } from '../core/easing';
 import { clamp, isHex, num, uid } from '../core/util';
 
@@ -98,9 +100,11 @@ class Editor {
   project: Project;
   /** index of the scene being edited */
   scene = 0;
-  /** the scene being edited */
-  get doc(): Doc { return this.project.scenes[this.scene]; }
-  set doc(d: Doc) { this.project.scenes[this.scene] = d; }
+  /** id of the symbol being edited, or null when editing a scene */
+  symbol: string | null = null;
+  /** what is being edited: the symbol open for editing, else the current scene */
+  get doc(): Doc { return (this.symbol && this.symDef(this.symbol)) || this.project.scenes[this.scene]; }
+  symDef = (id: string): SymbolDef | undefined => this.project.symbols.find((s) => s.id === id);
   ui: UIState;
   view = { w: 0, h: 0, dpr: 1, fitted: false };
   /** bumps (batched) on any document/UI change */
@@ -125,6 +129,7 @@ class Editor {
     this.project = saved?.p ?? projectOf(demoDoc());
     this.scene = saved?.s ?? 0;
     onAssetChange(() => this.changed());
+    setSymbolSource(() => this.project.symbols);
     const first = this.doc.layers.find((l) => l.name === 'Ball') ?? this.doc.layers[0];
     let reduce = false;
     try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { /* old browsers */ }
@@ -158,7 +163,7 @@ class Editor {
   }
 
   /* ---------- history ---------- */
-  private snap() { return JSON.stringify({ p: this.project, s: this.scene }); }
+  private snap() { return JSON.stringify({ p: this.project, s: this.scene, y: this.symbol }); }
   begin = () => { if (this.pending === null) this.pending = this.snap(); };
   end = () => {
     if (this.pending === null) return;
@@ -192,9 +197,11 @@ class Editor {
     this.restore(f);
   };
   private restore(json: string) {
-    const o = JSON.parse(json) as { p: Project; s: number }, moved = o.s !== this.scene;
+    const o = JSON.parse(json) as { p: Project; s: number; y?: string | null };
+    const y = o.y && o.p.symbols.some((s) => s.id === o.y) ? o.y : null, moved = o.s !== this.scene || y !== this.symbol;
     this.project = o.p;
     this.scene = clamp(o.s, 0, o.p.scenes.length - 1);
+    this.symbol = y;
     // undo can step back into another scene: show it
     if (moved) this.resetSceneUI();
     this.pruneSel();
@@ -528,7 +535,7 @@ class Editor {
     const d = this.doc;
     if (key === 'width') d.width = Math.round(clamp(v as number, 16, 4096));
     else if (key === 'height') d.height = Math.round(clamp(v as number, 16, 4096));
-    else if (key === 'duration') { d.duration = clamp(num(v as number, 3), 0.5, 120); this.ui.time = Math.min(this.ui.time, d.duration); }
+    else if (key === 'duration') { d.duration = clamp(num(v as number, 3), this.symbol ? Math.min(0.5, 1 / d.fps) : 0.5, 120); this.ui.time = Math.min(this.ui.time, d.duration); }
     else if (key === 'fps') d.fps = FPS_OPTIONS.includes(v as Fps) ? (v as Fps) : 30;
     else if (key === 'loop') d.loop = !!v;
     else if (key === 'name') d.name = String(v).slice(0, 80);
@@ -937,6 +944,7 @@ class Editor {
   /** Place sounds on the timeline from `at` (default: the playhead), one after another. */
   addSounds = (assets: Asset[], at?: number) => {
     if (!assets.length) return;
+    if (this.symbol) return this.toast('Sounds go on a scene: go back to the scene to add them');
     const fps = this.doc.fps;
     let t = clamp(Math.round((at ?? this.curT()) * fps) / fps, 0, Math.max(0, this.doc.duration - 1 / fps));
     const made: AudioClip[] = [];
@@ -1070,6 +1078,169 @@ class Editor {
     });
   };
 
+  /* ---------- symbols ---------- */
+  /** Instances of symbol `id` in every scene and symbol. */
+  instancesOf = (id: string) => {
+    const out: { doc: Doc; L: Layer }[] = [];
+    for (const doc of [...this.project.scenes, ...this.project.symbols])
+      for (const L of doc.layers) if (L.type === 'symbol' && L.props.symbol === id) out.push({ doc, L });
+    return out;
+  };
+  private symbolName(base: string) {
+    const names = new Set(this.project.symbols.map((s) => s.name));
+    if (!names.has(base)) return base;
+    let n = 2;
+    while (names.has(`${base} ${n}`)) n++;
+    return `${base} ${n}`;
+  }
+  /**
+   * F8: the selected layers become a symbol, and an instance takes their place (same look, same timing).
+   * The symbol's registration point is the centre of what was selected.
+   */
+  makeSymbol = () => {
+    this.pauseIfPlaying();
+    const ls = this.topSelected();
+    if (!ls.length) return this.toast('Select the layers to turn into a symbol (F8)');
+    if (ls.some((l) => l.type === 'camera' || descendants(this.doc, l.id).some((d) => d.type === 'camera'))) return this.toast('A camera cannot go into a symbol');
+    const parent = ls[0].parent ?? null;
+    if (ls.some((l) => (l.parent ?? null) !== parent)) return this.toast('Select layers that are in the same group');
+    const t = this.curT(), doc = this.doc;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const L of ls) {
+      const b = boundsOf(doc, L, t), M = layerMat(L, t);
+      for (const [x, y] of [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]]) {
+        const p = apply(M, x, y);
+        x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]);
+      }
+    }
+    if (!isFinite(x0)) { x0 = x1 = doc.width / 2; y0 = y1 = doc.height / 2; }
+    const ox = num((x0 + x1) / 2, 1), oy = num((y0 + y1) / 2, 1);
+    const inBlock = new Set(ls.flatMap((L) => [L.id, ...descendants(doc, L.id).map((d) => d.id)]));
+    const block = doc.layers.filter((l) => inBlock.has(l.id));
+    // the symbol is as long as its animation (or the scene, for a still drawing)
+    let end = 0;
+    for (const L of block) {
+      for (const tr of Object.values(L.tracks)) for (const k of tr ?? []) end = Math.max(end, k.t);
+      // an instance inside runs on its own clock: to its last frame, or (looping) all through the scene
+      const IS = L.type === 'symbol' ? this.symDef(L.props.symbol) : undefined, P = L.props;
+      if (IS) end = Math.max(end, P.play === 'once' && P.speed > 0 ? Math.min(doc.duration, P.start + Math.max(0, IS.duration - P.offset) / P.speed) : doc.duration);
+    }
+    const fps = doc.fps, animated = end > 0.5 / fps;
+    const layers = cloneLayers(block);
+    for (const C of layers) if (!C.parent || !layers.some((o) => o.id === C.parent)) delete C.parent;
+    const name = this.symbolName(ls.length === 1 ? ls[0].name : 'Symbol');
+    const S: SymbolDef = {
+      id: uid(), name, ox, oy, version: doc.version, width: doc.width, height: doc.height, background: doc.background,
+      duration: animated ? Math.ceil(end * fps - 1e-6) / fps : Math.max(1, Math.min(doc.duration, 2)), fps: doc.fps, loop: true, layers, audio: [],
+    };
+    // one layer keeps its id, so a swap group that showed it shows the instance
+    const I = mkLayer('symbol', { x: ox, y: oy, symbol: S.id, play: animated ? 'once' : 'loop', fill: '#f2c14e' }, name.slice(0, 60));
+    if (ls.length === 1) I.id = ls[0].id;
+    if (parent) I.parent = parent;
+    this.act(() => {
+      const at = doc.layers.indexOf(ls[0]);
+      const before = doc.layers.slice(0, at).filter((l) => !inBlock.has(l.id)).length;
+      doc.layers = doc.layers.filter((l) => !inBlock.has(l.id));
+      doc.layers.splice(before, 0, I);
+      doc.layers = orderLayers(doc.layers);
+      this.project.symbols.push(S);
+    });
+    this.setSel([I.id]);
+    this.toast(animated
+      ? `Symbol "${name}" made · it plays once like before: set Play to Loop in the inspector for a cycle · double-click it to edit`
+      : `Symbol "${name}" made · place more copies from the Library · double-click it to edit`);
+  };
+  /** A new instance of symbol `id` in the middle of the artboard. */
+  placeSymbol = (id: string) => {
+    const S = this.symDef(id);
+    if (!S) return;
+    if (this.symbol && usedBy(id).has(this.symbol)) return this.toast('A symbol cannot hold a copy of itself');
+    this.pauseIfPlaying();
+    const I = mkLayer('symbol', { x: num(this.doc.width / 2, 1), y: num(this.doc.height / 2, 1), symbol: id, play: 'loop', fill: '#f2c14e' }, this.uniqueName(S.name));
+    this.act(() => this.addLayer(I));
+    this.toast(`Placed ${S.name} · Play, Start and Speed are in the inspector`);
+  };
+  /** Point the selected instances at another symbol. */
+  setInstanceSymbol = (id: string) => {
+    if (!this.symDef(id)) return;
+    if (this.symbol && usedBy(id).has(this.symbol)) return this.toast('A symbol cannot hold a copy of itself');
+    this.act(() => { for (const L of this.selLayers()) if (L.type === 'symbol' && !L.locked) L.props.symbol = id; });
+  };
+  /** Open symbol `id` for editing: its layers and timeline replace the scene's until "Back to scene" (Esc). */
+  editSymbol = (id: string) => {
+    const S = this.symDef(id);
+    if (!S || this.symbol === id) return;
+    this.pauseIfPlaying();
+    this.end();
+    this.symbol = id;
+    this.resetSceneUI();
+    this.ui.time = 0;
+    this.checkFrame(true);
+    this.changed();
+    this.toast(`Editing symbol "${S.name}" · every copy of it changes too · Esc or "Back to scene" returns`);
+  };
+  closeSymbol = () => {
+    const id = this.symbol;
+    if (!id) return;
+    this.pauseIfPlaying();
+    this.end();
+    this.symbol = null;
+    this.resetSceneUI();
+    this.ui.time = 0;
+    this.setSel(this.doc.layers.filter((l) => l.type === 'symbol' && l.props.symbol === id).map((l) => l.id));
+    this.checkFrame(true);
+    this.changed();
+  };
+  renameSymbol = (id: string, name: string) => {
+    const S = this.symDef(id), n = name.trim().slice(0, 80);
+    if (!S || !n || n === S.name) return;
+    this.act(() => { S.name = n; });
+  };
+  duplicateSymbol = (id: string) => {
+    const S = this.symDef(id);
+    if (!S) return;
+    const C = JSON.parse(JSON.stringify(S)) as SymbolDef;
+    Object.assign(C, { id: uid(), name: this.symbolName(S.name + ' copy'), layers: cloneLayers(S.layers) });
+    this.act(() => { this.project.symbols.splice(this.project.symbols.indexOf(S) + 1, 0, C); });
+    this.toast(`Duplicated as ${C.name}: change it without changing ${S.name}`);
+  };
+  /** Delete a symbol and every copy of it (undoable). */
+  deleteSymbol = (id: string) => {
+    const S = this.symDef(id);
+    if (!S) return;
+    this.pauseIfPlaying();
+    const n = this.instancesOf(id).length, leaving = this.symbol === id;
+    this.end();
+    this.act(() => {
+      this.project.symbols = this.project.symbols.filter((s) => s.id !== id);
+      for (const doc of [...this.project.scenes, ...this.project.symbols]) doc.layers = doc.layers.filter((l) => !(l.type === 'symbol' && l.props.symbol === id));
+      if (leaving) this.symbol = null;
+    });
+    if (leaving) this.resetSceneUI();
+    this.pruneSel();
+    this.changed();
+    this.toast(`Deleted symbol ${S.name}${n ? ` and its ${n} cop${n > 1 ? 'ies' : 'y'}` : ''} · Ctrl+Z to undo`);
+  };
+  /** The selected instances become groups of ordinary layers (keys sampled per frame when the timing was changed). */
+  breakApart = () => {
+    const ls = this.topSelected().filter((l) => l.type === 'symbol' && !this.isLocked(l) && this.symDef(l.props.symbol));
+    if (!ls.length) return this.toast('Select a symbol copy to break apart');
+    const out: string[] = [];
+    this.act(() => {
+      for (const L of ls) {
+        const parts = breakInstance(L, this.doc);
+        if (!parts.length) continue;
+        parts[0].name = L.name;
+        this.doc.layers.splice(this.doc.layers.indexOf(L), 1, ...parts);
+        for (const p of parts) this.ui.expanded.add(p.id);
+        out.push(parts[0].id);
+      }
+      this.doc.layers = orderLayers(this.doc.layers);
+    });
+    this.setSel(out);
+    this.toast('Broken apart into a group of ordinary layers · the symbol itself is unchanged');
+  };
+
   /* ---------- scenes ---------- */
   /** Selection and editing state start fresh in the scene now shown. */
   private resetSceneUI() {
@@ -1083,14 +1254,15 @@ class Editor {
   }
   private showScene(i: number) {
     this.scene = clamp(i, 0, this.project.scenes.length - 1);
+    this.symbol = null;
     this.resetSceneUI();
     this.ui.time = 0;
     this.checkFrame(true);
     this.changed();
     this.autosave();
   }
-  switchScene =(i: number) => {
-    if (i === this.scene || !this.project.scenes[i]) return;
+  switchScene = (i: number) => {
+    if ((i === this.scene && !this.symbol) || !this.project.scenes[i]) return;
     this.pauseIfPlaying();
     this.end();
     this.showScene(i);
@@ -1105,6 +1277,7 @@ class Editor {
   /** A new empty scene after the current one (same size, frame rate and background). */
   addScene = () => {
     this.pauseIfPlaying();
+    this.symbol = null;
     const d0 = this.doc, d = blankDoc();
     Object.assign(d, { width: d0.width, height: d0.height, fps: d0.fps, background: d0.background, name: this.sceneName(`Scene ${this.project.scenes.length + 1}`) });
     this.act(() => {
@@ -1116,6 +1289,7 @@ class Editor {
   };
   duplicateScene = () => {
     this.pauseIfPlaying();
+    this.symbol = null;
     const d = JSON.parse(JSON.stringify(this.doc)) as Doc;
     d.name = this.sceneName(this.doc.name + ' copy');
     this.act(() => {
@@ -1130,6 +1304,7 @@ class Editor {
     if (!d) return;
     if (this.project.scenes.length < 2) return this.toast('A movie needs at least one scene');
     this.pauseIfPlaying();
+    this.symbol = null;
     this.act(() => {
       this.project.scenes.splice(i, 1);
       if (i < this.scene || this.scene >= this.project.scenes.length) this.scene = Math.max(0, this.scene - 1);
@@ -1376,7 +1551,9 @@ class Editor {
       what = `${keys.length} keyframe${keys.length > 1 ? 's' : ''}`;
     } else if (top.length) {
       const layers = top.flatMap((L) => [L, ...descendants(this.doc, L.id)]);
-      c = makeClip({ what: 'layers', layers });
+      const syms = new Set<string>();
+      for (const L of layers) if (L.type === 'symbol') usedBy(L.props.symbol, syms);
+      c = makeClip({ what: 'layers', layers, symbols: [...syms].map((id) => this.symDef(id)).filter((s): s is SymbolDef => !!s) });
       what = top.length > 1 ? `${top.length} layers` : top[0].name;
     }
     if (!c) {
@@ -1397,15 +1574,36 @@ class Editor {
     this.toast(`Cut ${c.what === 'keys' ? c.keys.length + ' keyframe' + (c.keys.length > 1 ? 's' : '') : c.what === 'sounds' ? c.clips[0].name : 'layers'} · Ctrl+V pastes them`);
     return c;
   };
+  /** Add the symbols this movie does not have (call inside begin/end); returns how many were added. */
+  private mergeSymbols(syms: SymbolDef[]) {
+    let n = 0;
+    for (const S of syms) {
+      if (this.symDef(S.id)) continue;
+      const d0 = this.project.scenes[0];
+      this.project.symbols.push({ ...(JSON.parse(JSON.stringify(S)) as SymbolDef), width: d0.width, height: d0.height, fps: d0.fps });
+      n++;
+    }
+    return n;
+  }
   /** Paste a clip into the current scene: layers on top (in place with `inPlace`), keys and sounds at the playhead. */
   paste = async (c: Clip, inPlace = false) => {
     this.pauseIfPlaying();
     await clipAssetsReady(c);
-    if (c.what === 'layers') this.pasteLayers(c.layers, inPlace);
+    if (c.what === 'layers') this.pasteLayers(c.layers, inPlace, c.symbols);
     else if (c.what === 'keys') this.pasteKeys(c.layers, c.keys);
     else this.pasteSounds(c.clips);
   };
-  private pasteLayers(src: Layer[], inPlace: boolean) {
+  private pasteLayers(src: Layer[], inPlace: boolean, syms?: SymbolDef[]) {
+    // symbols this movie does not have yet come along (one undo step with the paste)
+    this.begin();
+    const added = this.mergeSymbols(syms ?? []);
+    if (this.symbol) {
+      const inside = this.symbol, n = src.length;
+      src = src.filter((l) => !(l.type === 'symbol' && usedBy(l.props.symbol).has(inside)));
+      if (src.length < n) this.toast('A symbol cannot hold a copy of itself: those copies were left out');
+      if (!src.length) return this.end();
+    }
+    if (added) this.changed();
     const ids = new Set(src.map((l) => l.id));
     const isRoot = (l: Layer) => !l.parent || !ids.has(l.parent);
     // back into the same group when this scene has it, else at the top level
@@ -1489,6 +1687,7 @@ class Editor {
     this.toast(`Pasted ${made.size} keyframe${made.size > 1 ? 's' : ''} at frame ${Math.round(t0 * fps)}${skipped ? ` · ${skipped} left out (past the end or no such part)` : ''}`);
   }
   private pasteSounds(clips: AudioClip[]) {
+    if (this.symbol) return this.toast('Sounds go on a scene: go back to the scene to paste them');
     const fps = this.doc.fps, t = clamp(Math.round(this.curT() * fps) / fps, 0, Math.max(0, this.doc.duration - 1 / fps));
     const made: AudioClip[] = [];
     const D0 = this.doc.duration;
@@ -1694,6 +1893,7 @@ class Editor {
     this.act(() => {
       this.project = p;
       this.scene = 0;
+      this.symbol = null;
     });
     this.resetSceneUI();
     this.ui.time = 0;

@@ -64,6 +64,7 @@ export function useKeyboard() {
         else if (ed.editPathLayer()) ed.exitPathEdit();
         else if (ed.ui.tool !== 'select') ed.setTool('select');
         else if (ed.exitScope()) { /* stepped out of the group */ }
+        else if (ed.symbol && !ed.ui.sel.length) ed.closeSymbol();
         else { ed.ui.selKeys.clear(); ed.setSel([]); }
         return;
       }
@@ -77,6 +78,7 @@ export function useKeyboard() {
         return;
       }
       if ((e.key === '[' || e.key === ']') && ed.stepSwap(e.key === '[' ? -1 : 1)) { e.preventDefault(); return; }
+      if (e.key === 'F8') { e.preventDefault(); ed.makeSymbol(); return; }
       if (e.key === 'F9') { e.preventDefault(); ed.easeSelected('easeInOut'); return; }
       if (e.key === 'Home') { e.preventDefault(); ed.pauseIfPlaying(); ed.setTime(0); return; }
       if (e.key === 'End') { e.preventDefault(); ed.pauseIfPlaying(); ed.setTime(ed.doc.duration); return; }

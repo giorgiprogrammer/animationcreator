@@ -1,23 +1,24 @@
 import { isEase } from './easing';
+import { PLAY_MODES } from './symbolLib';
 import { PROPS } from './props';
 import { orderLayers } from './scene';
-import type { Project, Transition, TransitionType, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
-import { clamp, isHex, uid } from './util';
+import type { Project, SymbolDef, Transition, TransitionType, Bz, Doc, Ease, Fps, Keyframe, Layer, LayerProps, LayerType, PropValue, Pt2 } from './types';
+import { clamp, isHex, num, uid } from './util';
 
-export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path', 'image', 'group', 'camera'];
-export const TYPE_NAME: Record<LayerType, string> = { rect: 'Rectangle', ellipse: 'Ellipse', star: 'Star', text: 'Text', path: 'Path', image: 'Image', group: 'Group', camera: 'Camera' };
+export const TYPES: LayerType[] = ['rect', 'ellipse', 'star', 'text', 'path', 'image', 'group', 'camera', 'symbol'];
+export const TYPE_NAME: Record<LayerType, string> = { rect: 'Rectangle', ellipse: 'Ellipse', star: 'Star', text: 'Text', path: 'Path', image: 'Image', group: 'Group', camera: 'Camera', symbol: 'Symbol' };
 export const PALETTE = ['#5b8cff', '#ff6b6b', '#f2c14e', '#3ddc97', '#b06bff', '#ff9f5b', '#4fd1e8'];
 export const FPS_OPTIONS: Fps[] = [24, 30, 60];
 export const TRANSITIONS: TransitionType[] = ['cut', 'fade', 'dissolve'];
 export const TRANSITION_NAME: Record<TransitionType, string> = { cut: 'Cut', fade: 'Fade through black', dissolve: 'Dissolve' };
 
 /** A movie with one scene. */
-export const projectOf = (d: Doc, name = d.name): Project => ({ kind: 'motion-studio-project', version: 1, name: String(name).slice(0, 80), scenes: [d] });
+export const projectOf = (d: Doc, name = d.name): Project => ({ kind: 'motion-studio-project', version: 1, name: String(name).slice(0, 80), scenes: [d], symbols: [] });
 
 /** Scenes share the first scene's size and frame rate (and cameras keep the artboard's shape). */
 export function syncScenes(p: Project) {
   const s0 = p.scenes[0];
-  for (const d of p.scenes) {
+  for (const d of [...p.scenes, ...p.symbols]) {
     d.width = s0.width;
     d.height = s0.height;
     d.fps = s0.fps;
@@ -35,7 +36,18 @@ export function normalizeProject(input: unknown): Project {
       try { scenes.push(normalize(s)); } catch { /* skip a broken scene */ }
     }
     if (!scenes.length) throw new Error('This movie has no readable scenes.');
-    return syncScenes({ kind: 'motion-studio-project', version: 1, name: String(d.name || scenes[0].name).slice(0, 80), scenes });
+    const symbols: SymbolDef[] = [], ids = new Set<string>();
+    for (const s of Array.isArray(d.symbols) ? (d.symbols as Record<string, unknown>[]) : []) {
+      try {
+        const id = String(s?.id || '');
+        if (!id || ids.has(id)) continue;
+        ids.add(id);
+        // a symbol may be shorter than a scene (a blink, a wing flap): down to one frame
+        const S = normalize(s), D = clamp(+(s.duration as number) || 1, 1 / 60, 120);
+        symbols.push({ ...S, duration: num(D, 4), id, ox: num(+(s.ox as number) || 0, 2), oy: num(+(s.oy as number) || 0, 2) });
+      } catch { /* skip a broken symbol */ }
+    }
+    return syncScenes({ kind: 'motion-studio-project', version: 1, name: String(d.name || scenes[0].name).slice(0, 80), scenes, symbols });
   }
   return projectOf(normalize(input));
 }
@@ -49,6 +61,7 @@ export function baseProps(type: LayerType): LayerProps {
     pts: [], closed: false, smooth: false,
     asset: '', flipX: false, flipY: false, swapMode: false, swap: '', cropX: 0, cropY: 0, cropW: 1, cropH: 1,
     blur: 0, brightness: 1, contrast: 1, saturate: 1, hue: 0, shake: 0, shakeSpeed: 8, orient: false,
+    symbol: '', play: 'loop', start: 0, offset: 0, speed: 1,
   };
   if (type === 'rect') b.radius = 12;
   if (type === 'star') b.fill = '#f2c14e';
@@ -168,6 +181,10 @@ export function normalize(input: unknown): Doc {
       else if (key === 'fill' || key === 'stroke') out[key] = isHex(v) ? v.toLowerCase() : bv;
       else out[key] = String(v);
     }
+    if (!PLAY_MODES.includes(props.play)) props.play = 'loop';
+    props.speed = clamp(props.speed, 0, 8);
+    props.start = Math.max(0, props.start);
+    props.offset = Math.max(0, props.offset);
     const lid = fresh(raw.id);
     if (raw.id && !idMap.has(String(raw.id))) idMap.set(String(raw.id), lid);
     const L: Layer = {

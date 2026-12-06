@@ -1,4 +1,4 @@
-import { Clapperboard, Copy, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Clapperboard, Copy, Package, Plus, Trash2 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { TRANSITION_NAME } from '../../core/model';
 import { movieLength, segments, transOf } from '../../core/program';
@@ -44,6 +44,22 @@ export function ScenesBar() {
   const cancel = useRef(false);
   const [over, setOver] = useState<number | null>(null);
   const total = movieLength(segments(project));
+  const S = ed.symbol ? ed.symDef(ed.symbol) : undefined;
+  if (S) {
+    const n = ed.instancesOf(S.id).length;
+    return (
+      <div id="scenes" className="symbar">
+        <button className="tbtn" onClick={ed.closeSymbol} title="Back to the scene (Esc with nothing selected)">
+          <ArrowLeft size={14} /> {project.scenes[scene]?.name ?? 'Scene'}
+        </button>
+        <span className="sb-path">›</span>
+        <span className="sb-sym"><Package size={14} /> Symbol: <b>{S.name}</b></span>
+        <span className="sb-note">{num(S.duration, 2)}s · {n} cop{n === 1 ? 'y' : 'ies'} · every copy shows what you change here · ⊕ is the point the copies are placed by</span>
+        <div className="grow" />
+        <button className="tbtn" onClick={ed.openMovie} title="Play the whole movie"><Clapperboard size={14} /> Movie · {fmtTime(total)}</button>
+      </div>
+    );
+  }
   return (
     <div id="scenes">
       <div className="sc-list" role="tablist" aria-label="Scenes">

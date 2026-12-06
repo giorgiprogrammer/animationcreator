@@ -2,6 +2,7 @@ import { geom, type Bounds } from './geometry';
 import { apply, ID, inv, localMat, mul, scaleOf, translate, type Mat } from './mat';
 import { stateAt, valueAt } from './props';
 import type { Doc, Layer, LayerState, Pt2 } from './types';
+import { symbolById, symTime } from './symbolLib';
 import { clamp } from './util';
 
 /*
@@ -148,12 +149,33 @@ export const worldMat = (doc: Doc, L: Layer, t: number) => mul(parentMat(doc, L,
 
 const EMPTY: Bounds = { x: 0, y: 0, w: 0, h: 0 };
 
-/** Bounds in the layer's own space; a group spans its visible contents. */
+/** Bounds in the layer's own space; a group spans its visible contents, an instance its symbol's drawing. */
 export function boundsOf(doc: Doc, L: Layer, t: number, ov?: SwapOverride): Bounds {
+  if (L.type === 'symbol') return instanceBounds(L, t);
   if (L.type !== 'group') return geom(L).b;
+  return contentBounds(doc, L.id, t, ov, shownChild(doc, L, t, ov));
+}
+
+/** What an instance whose symbol is missing (or nested too deep) takes up. */
+const NO_SYMBOL: Bounds = { x: -24, y: -24, w: 48, h: 48 };
+let symDepth = 0;
+
+function instanceBounds(L: Layer, t: number): Bounds {
+  const S = symbolById(L.props.symbol);
+  if (!S || symDepth > 6) return NO_SYMBOL;
+  symDepth++;
+  try {
+    const b = contentBounds(S, null, symTime(L.props, S.duration, t));
+    return b.w || b.h ? { x: b.x - S.ox, y: b.y - S.oy, w: b.w, h: b.h } : NO_SYMBOL;
+  } finally {
+    symDepth--;
+  }
+}
+
+/** Bounds of the visible children of `parent` (null = the top level), in the parent's space. */
+function contentBounds(doc: Doc, parent: string | null, t: number, ov?: SwapOverride, only?: string | null): Bounds {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  const only = shownChild(doc, L, t, ov);
-  for (const C of kidsOf(doc, L.id)) {
+  for (const C of kidsOf(doc, parent)) {
     if (!C.visible || (only && C.id !== only)) continue;
     const b = boundsOf(doc, C, t, ov);
     if (C.type === 'group' && !b.w && !b.h) continue;
@@ -177,6 +199,8 @@ export interface Placed {
   L: Layer;
   S: LayerState;
   M: Mat;
+  /** the time it was placed at (an instance needs it to pick its symbol's moment) */
+  t: number;
   alpha: number;
   /** effects to apply, own first then each group's, with the world scale they are measured in */
   fx: { S: LayerState; k: number }[];
@@ -194,7 +218,7 @@ export function placeAll(doc: Doc, t: number, ov?: SwapOverride): Map<string, Pl
     const pick = L.parent ? shows.get(L.parent) : null;
     const M = mul(par ? par.M : ID, localMat(S, L.props.ax, L.props.ay));
     out.set(L.id, {
-      L, S, M,
+      L, S, M, t,
       alpha: (par ? par.alpha : 1) * clamp(S.opacity, 0, 1),
       fx: [{ S, k: scaleOf(M) }, ...(par ? par.fx : [])],
       visible: L.visible && (par ? par.visible : true) && (!pick || pick === L.id),

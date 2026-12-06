@@ -1,4 +1,5 @@
 import type { Asset, Doc, Project } from './types';
+import { symbolById } from './symbolLib';
 import { uid } from './util';
 
 /*
@@ -40,7 +41,22 @@ export function imageFor(id: string): HTMLImageElement | null {
   return ready.has(id) ? im : null;
 }
 
-const imageIds = (doc: Doc) => new Set(doc.layers.filter((l) => l.type === 'image' && l.props.asset).map((l) => l.props.asset));
+/** Pictures a scene shows, including those inside the symbols its instances use. */
+function imageIds(doc: Doc) {
+  const out = new Set<string>(), seen = new Set<string>();
+  const walk = (d: Doc) => {
+    for (const l of d.layers) {
+      if (l.type === 'image' && l.props.asset) out.add(l.props.asset);
+      if (l.type === 'symbol' && !seen.has(l.props.symbol)) {
+        seen.add(l.props.symbol);
+        const S = symbolById(l.props.symbol);
+        if (S) walk(S);
+      }
+    }
+  };
+  walk(doc);
+  return out;
+}
 const assetIds = (doc: Doc) => new Set([...imageIds(doc), ...(doc.audio ?? []).map((c) => c.asset)]);
 
 /** Resolves once every picture the scene uses has decoded (before recording video). */
@@ -57,7 +73,7 @@ export async function imagesReady(doc: Doc) {
 /** The movie plus the pictures and sounds its scenes use: what a saved .json file holds. */
 export function projectData(p: Project) {
   const assets: Record<string, Asset> = {};
-  for (const d of p.scenes) {
+  for (const d of [...p.scenes, ...p.symbols]) {
     for (const id of assetIds(d)) {
       const a = store.get(id);
       if (a) assets[id] = a;

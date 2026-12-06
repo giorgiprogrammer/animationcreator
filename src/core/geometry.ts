@@ -68,6 +68,7 @@ export function geom(L: Layer): { path: Path2D; b: Bounds } {
       return { path, b: { x: -w / 2, y: -h / 2, w, h } };
     }
     case 'group':
+    case 'symbol':
       return { path: new Path2D(), b: { x: 0, y: 0, w: 0, h: 0 } };
     case 'camera': {
       // the frame the camera sees (artboard-sized); scaling it down zooms in

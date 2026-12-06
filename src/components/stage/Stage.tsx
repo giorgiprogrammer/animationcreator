@@ -3,7 +3,8 @@ import { steady, type Sample } from '../../core/brush';
 import { BrushBar } from './BrushBar';
 import { motionHit, type MotionHit } from './motionPath';
 import { geom, pictureRect, pointInPath, pointInStroke, type Bounds } from '../../core/geometry';
-import { apply, applyV, det, ID, inv, scaleOf, type Mat } from '../../core/mat';
+import { apply, applyV, det, ID, inv, mul, scaleOf, translate, type Mat } from '../../core/mat';
+import { symbolById, symTime } from '../../core/symbolLib';
 import { mkLayer } from '../../core/model';
 import { numAt, stateAt } from '../../core/props';
 import { ancestors, kidsOf, placeAll } from '../../core/scene';
@@ -55,19 +56,40 @@ function hitLeaf(wx: number, wy: number): Layer | null {
   const pl = placeAll(ed.doc, ed.curT(), ed.swapPreview());
   for (const L of ed.doc.layers) {
     if (L.type === 'group') continue;
-    const p = pl.get(L.id)!, Mi = p.visible && !p.locked ? inv(p.M) : null;
-    if (!Mi) continue;
-    const [lx, ly] = apply(Mi, wx, wy), g = geom(L);
+    const p = pl.get(L.id)!;
+    if (!p.visible || p.locked) continue;
     // the camera is picked by its frame only, so what it films stays clickable
     if (L.type === 'camera') {
-      if (pointInStroke(g.path, lx, ly, 12 / ed.ui.zoom / Math.max(scaleOf(p.M), 0.01))) return L;
+      const Mi = inv(p.M);
+      if (Mi && pointInStroke(geom(L).path, ...apply(Mi, wx, wy), 12 / ed.ui.zoom / Math.max(scaleOf(p.M), 0.01))) return L;
       continue;
     }
-    if (L.type === 'path' && !L.props.closed) {
-      if (pointInStroke(g.path, lx, ly, Math.max(L.props.strokeWidth, 10 / ed.ui.zoom / Math.max(scaleOf(p.M), 0.01)))) return L;
-    } else if (pointInPath(g.path, lx, ly)) return L;
+    if (hitDrawn(L, p.M, p.t, wx, wy, 0)) return L;
   }
   return null;
+}
+
+/** Is (wx, wy) on what layer L draws with transform M at time t? An instance is hit through its symbol's shapes. */
+function hitDrawn(L: Layer, M: Mat, t: number, wx: number, wy: number, depth: number): boolean {
+  if (L.type === 'symbol') {
+    const S = symbolById(L.props.symbol);
+    if (!S || depth > 6) {
+      const Mi = inv(M), q = Mi && apply(Mi, wx, wy);
+      return !!q && Math.abs(q[0]) <= 24 && Math.abs(q[1]) <= 24;
+    }
+    const M2 = mul(M, translate(-S.ox, -S.oy)), pl = placeAll(S, symTime(L.props, S.duration, t));
+    for (const C of S.layers) {
+      if (C.type === 'group' || C.type === 'camera') continue;
+      const q = pl.get(C.id)!;
+      if (q.visible && hitDrawn(C, mul(M2, q.M), q.t, wx, wy, depth + 1)) return true;
+    }
+    return false;
+  }
+  const Mi = inv(M);
+  if (!Mi) return false;
+  const [lx, ly] = apply(Mi, wx, wy), g = geom(L);
+  if (L.type === 'path' && !L.props.closed) return pointInStroke(g.path, lx, ly, Math.max(L.props.strokeWidth, 10 / ed.ui.zoom / Math.max(scaleOf(M), 0.01)));
+  return pointInPath(g.path, lx, ly);
 }
 
 /** A selected layer whose bounding box contains the point (grab a selected group between its parts). */
@@ -633,6 +655,7 @@ export function Stage() {
         ed.setSel([chain[chain.indexOf(L) - 1].id]);
       } else if (L.type === 'path') ed.enterPathEdit(L);
       else if (L.type === 'image') ed.enterCrop(L);
+      else if (L.type === 'symbol') ed.editSymbol(L.props.symbol);
     };
 
     const leave = () => {

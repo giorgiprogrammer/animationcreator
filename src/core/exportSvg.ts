@@ -1,4 +1,5 @@
 import { getAsset } from './assets';
+import { bakeDoc } from './symbols';
 import { cropOf, pathD, starPts } from './geometry';
 import { filterCss, hasAnim, stateAt } from './props';
 import { activeCamera, cameraView, shownChild, treeOf } from './scene';
@@ -62,7 +63,9 @@ export function shapeSVG(L: Layer, id = 'ms') {
 export interface SvgExport { svg: string; css: string; markup: string }
 
 /** Standalone SVG animated with CSS @keyframes, sampled per frame and simplified. */
-export function buildSVG(doc: Doc): SvgExport {
+export function buildSVG(scene: Doc): SvgExport {
+  // symbol instances become plain groups first: the SVG has no symbols
+  const doc = bakeDoc(scene);
   const W = doc.width, H = doc.height, D = doc.duration, F = Math.max(1, Math.round(D * doc.fps));
   const tf = (s: LayerState, L: Layer) =>
     `translate(${num(s.x)}px, ${num(s.y)}px) rotate(${num(s.rotation)}deg) scale(${num(s.scaleX, 4)}, ${num(s.scaleY, 4)})` +

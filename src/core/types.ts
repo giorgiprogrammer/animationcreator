@@ -1,4 +1,6 @@
-export type LayerType = 'rect' | 'ellipse' | 'star' | 'text' | 'path' | 'image' | 'group' | 'camera';
+export type LayerType = 'rect' | 'ellipse' | 'star' | 'text' | 'path' | 'image' | 'group' | 'camera' | 'symbol';
+/** How a symbol instance runs through the symbol's timeline. */
+export type PlayMode = 'loop' | 'once' | 'pingpong';
 export type Ease = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'bezier' | 'hold';
 export type Bz = [number, number, number, number];
 export type AnimKey =
@@ -68,6 +70,12 @@ export interface LayerProps {
   shakeSpeed: number;
   /** turn the layer to face the way it moves along its motion path */
   orient: boolean;
+  /** symbol instances: which symbol, how it plays, from when (scene seconds), from where (symbol seconds), how fast */
+  symbol: string;
+  play: PlayMode;
+  start: number;
+  offset: number;
+  speed: number;
   /** effects (any layer), animatable */
   blur: number;
   brightness: number;
@@ -124,6 +132,18 @@ export interface Project {
   version: 1;
   name: string;
   scenes: Doc[];
+  /** reusable drawings / animations; scenes show them through 'symbol' layers */
+  symbols: SymbolDef[];
+}
+
+/**
+ * A symbol: a little scene of its own (layers, keys, its own length) used by instances anywhere in the movie.
+ * (ox, oy) is its registration point: where the instance's position puts it.
+ */
+export interface SymbolDef extends Doc {
+  id: string;
+  ox: number;
+  oy: number;
 }
 
 /** A sound placed on the timeline. The sound itself is an asset (kind 'audio'). */

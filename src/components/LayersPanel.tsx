@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, ChevronUp, Copy, Diamond, Eye, EyeOff, Group, Layers, Lock, LockOpen, Replace, Trash2, Ungroup } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Copy, Diamond, Eye, EyeOff, Group, Layers, Library as LibraryIcon, Lock, LockOpen, Package, Replace, Trash2, Ungroup } from 'lucide-react';
 import { useState } from 'react';
 import { hasAnim } from '../core/props';
 import { ancestors, shownChild } from '../core/scene';
@@ -6,6 +6,7 @@ import type { Layer } from '../core/types';
 import { ed } from '../state/editor';
 import { useFrameTime, useVersion } from '../state/hooks';
 import { TypeIcon } from './icons';
+import { Library } from './Library';
 
 function RenameInput({ L, done }: { L: Layer; done: () => void }) {
   const [v, setV] = useState(L.name);
@@ -28,11 +29,21 @@ export function LayersPanel() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ id: string; where: 'before' | 'after' | 'inside' } | null>(null);
+  const [tab, setTab] = useState<'layers' | 'library'>('layers');
   const has = ui.sel.length > 0, hasGroup = ed.selLayers().some((l) => l.type === 'group');
 
   return (
     <aside id="layers" className="panel" aria-label="Layers">
-      <div className="ph"><Layers size={15} /> Layers <span className="badge">{doc.layers.length}</span></div>
+      <div className="ph ptabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'layers'} className={tab === 'layers' ? 'on' : ''} onClick={() => setTab('layers')}>
+          <Layers size={15} /> Layers <span className="badge">{doc.layers.length}</span>
+        </button>
+        <button role="tab" aria-selected={tab === 'library'} className={tab === 'library' ? 'on' : ''} onClick={() => setTab('library')}
+          title="Symbols: drawings and animations used many times">
+          <LibraryIcon size={15} /> Library <span className="badge">{ed.project.symbols.length}</span>
+        </button>
+      </div>
+      {tab === 'library' ? <Library /> : <>
       <div className="scroll-y">
         {!doc.layers.length && <div className="empty">No layers yet. Pick a shape tool in the toolbar and drag on the stage.</div>}
         {doc.layers.filter((L) => !ed.isFolded(L)).map((L) => {
@@ -89,10 +100,12 @@ export function LayersPanel() {
         <div className="grow" />
         <button className="ib" disabled={!has} onClick={() => ed.groupSelection()} title="Group (Ctrl+G)" aria-label="Group"><Group size={16} /></button>
         <button className="ib" disabled={!has} onClick={ed.makeSwapGroup} title="Swap group: shows one part at a time (mouths, eyes, hands)" aria-label="Make swap group"><Replace size={16} /></button>
+        <button className="ib" disabled={!has} onClick={ed.makeSymbol} title="Make symbol: reuse it anywhere, loop it as a cycle (F8)" aria-label="Make symbol"><Package size={16} /></button>
         <button className="ib" disabled={!hasGroup} onClick={ed.ungroupSelection} title="Ungroup (Ctrl+Shift+G)" aria-label="Ungroup"><Ungroup size={16} /></button>
         <button className="ib" disabled={!has} onClick={ed.duplicateLayers} title="Duplicate (Ctrl+D)" aria-label="Duplicate layer"><Copy size={16} /></button>
         <button className="ib" disabled={!has} onClick={ed.deleteLayers} title="Delete (Del)" aria-label="Delete layer"><Trash2 size={16} /></button>
       </div>
+      </>}
     </aside>
   );
 }

@@ -1,4 +1,4 @@
-import { AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { sourceDur } from '../../core/audio';
@@ -8,8 +8,9 @@ import { kidsOf, shownChild } from '../../core/scene';
 import { BZ_PRESETS, bzOf, EASE_LABEL } from '../../core/easing';
 import { FPS_OPTIONS, TRANSITION_NAME, TRANSITIONS, TYPE_NAME } from '../../core/model';
 import { transOf } from '../../core/program';
+import { PLAY_MODES, PLAY_NAME } from '../../core/symbolLib';
 import { hasAnim, PMAP, valueAt } from '../../core/props';
-import type { AnimKey, AudioClip, Ease, Fps, Layer, TransitionType } from '../../core/types';
+import type { AnimKey, AudioClip, Ease, Fps, Layer, PlayMode, TransitionType } from '../../core/types';
 import { num } from '../../core/util';
 import { ed, type KeyEntry } from '../../state/editor';
 import { replaceImageFile, replaceSoundFile } from '../../state/importFiles';
@@ -29,7 +30,61 @@ function AnimField({ L, p, t }: { L: Layer; p: AnimKey; t: number }) {
   );
 }
 
+/** Settings of the symbol open for editing. */
+function SymbolDocInspector() {
+  const d = ed.doc, id = ed.symbol!, n = ed.instancesOf(id).length;
+  return (
+    <section className="sec">
+      <h4><Package size={14} /> Symbol</h4>
+      <div className="fw"><span className="cap">Name</span><div className="fld"><TextField label="Symbol name" value={d.name} onChange={(v) => ed.setDocProp('name', v)} /></div></div>
+      <div className="g2">
+        <NumField label="Length" value={d.duration} step={0.5} unit="s" min={0.05} max={120} lazy onChange={(v) => ed.setDocProp('duration', v)} />
+        <div />
+      </div>
+      <Check label="Loop playback here" checked={d.loop} onChange={(v) => ed.setDocProp('loop', v)} />
+      <p className="note">
+        The symbol has its own timeline: for a cycle (a walk, a blink, a wing flap) make the last frame lead back into the first,
+        and set Length to one round. {n} cop{n === 1 ? 'y uses' : 'ies use'} it; each copy picks how it plays (Loop, Ping-pong, Play once).
+      </p>
+      <p className="note">⊕ on the stage is the symbol's registration point: a copy's X / Y puts this point there.</p>
+      <button type="button" className="btn full" onClick={ed.closeSymbol}><ArrowLeft size={14} /> Back to scene</button>
+    </section>
+  );
+}
+
+/** How an instance plays its symbol. */
+function SymbolFields({ L }: { L: Layer }) {
+  const P = L.props, dis = L.locked, S = ed.symDef(P.symbol);
+  const opts: [string, string][] = ed.project.symbols.map((s) => [s.id, s.name]);
+  if (!S) opts.unshift([P.symbol, '(deleted symbol)']);
+  const n = S ? ed.instancesOf(S.id).length : 0;
+  return (
+    <>
+      <SelectField<string> label="Symbol" value={P.symbol} options={opts} disabled={dis} onChange={(v) => ed.setInstanceSymbol(v)} />
+      <SelectField<PlayMode> label="Play" value={P.play} options={PLAY_MODES.map((m) => [m, PLAY_NAME[m]])} disabled={dis} onChange={(v) => ed.setStatic('play', v)} />
+      <div className="g2">
+        <NumField label="Start" value={P.start} unit="s" step={0.1} dec={2} min={0} max={600} disabled={dis} onChange={(v) => ed.setStatic('start', v)} />
+        <NumField label="Speed" value={P.speed} unit="×" step={0.1} dec={2} min={0} max={8} disabled={dis} onChange={(v) => ed.setStatic('speed', v)} />
+      </div>
+      <div className="g2">
+        <NumField label="First frame" value={P.offset} unit="s" step={1 / ed.doc.fps} dec={2} min={0} max={S ? S.duration : 600} disabled={dis} onChange={(v) => ed.setStatic('offset', v)} />
+        <div />
+      </div>
+      <div className="btnrow">
+        <button type="button" className="btn" disabled={!S} onClick={() => S && ed.editSymbol(S.id)} title="Double-click the copy on the stage does the same"><PencilLine size={14} /> Edit symbol</button>
+        <button type="button" className="btn" disabled={dis || !S} onClick={ed.breakApart} title="Turn this copy into a group of ordinary layers"><Unlink size={14} /> Break apart</button>
+      </div>
+      <p className="note">
+        {S
+          ? `${S.name}: ${num(S.duration, 2)}s, used ${n} time${n === 1 ? '' : 's'}. Loop repeats it, Ping-pong plays it forward then back, Play once stops on its last frame. Start: when it begins in this scene. First frame: where in the symbol it begins (copies of one cycle out of step look less alike).`
+          : 'Its symbol was deleted: pick another one, or delete this layer.'}
+      </p>
+    </>
+  );
+}
+
 function SceneInspector() {
+  if (ed.symbol) return <SymbolDocInspector />;
   const d = ed.doc, i = ed.scene, n = ed.project.scenes.length, tr = transOf(d);
   return (
     <>
@@ -79,6 +134,7 @@ function SceneInspector() {
             ['Dbl-click · Esc', 'Step into a group · back out'],
             ['Ctrl click', 'Pick a layer inside a group directly'],
             ['I · Ctrl V', 'Import / paste a picture (or drop it on the stage)'],
+            ['F8', 'Make a symbol of the selection (Library tab)'],
             ['F9', 'Ease in-out on selected keys'],
             ['Ctrl wheel', 'Zoom · wheel pans'],
             ['⇧1 ⇧0', 'Fit artboard / 100%'],
@@ -98,6 +154,8 @@ function ShapeFields({ L }: { L: Layer }) {
     </div>
   );
   switch (L.type) {
+    case 'symbol':
+      return <SymbolFields L={L} />;
     case 'group': {
       const n = kidsOf(ed.doc, L.id).length;
       return (
@@ -473,7 +531,7 @@ function LayerInspector({ L, t }: { L: Layer; t: number }) {
         <p className="note">Rotation and scale turn around the pivot (⊕ on the stage): drag it to a joint, e.g. a shoulder. X / Y is where the pivot sits.</p>
       </section>
       {n === 1 && <MotionSection L={L} />}
-      {L.type !== 'group' && <section className="sec">
+      {L.type !== 'group' && L.type !== 'symbol' && <section className="sec">
         <h4>Appearance</h4>
         {L.type !== 'image' && <AnimField L={L} p="fill" t={t} />}
         <div className="g2">

@@ -3,6 +3,7 @@ import { cropOf, fontOf, geom } from './geometry';
 import { filterCss } from './props';
 import { cameraView, placeAll, type Placed, type SwapOverride } from './scene';
 import type { Doc, Layer, LayerState } from './types';
+import { symbolById, symTime } from './symbolLib';
 
 /** Draw one placed layer with its world transform, inherited opacity and effects. */
 export function drawPlaced(c: CanvasRenderingContext2D, p: Placed) {
@@ -14,8 +15,31 @@ export function drawPlaced(c: CanvasRenderingContext2D, p: Placed) {
   // canvas filters work in bitmap pixels: blur is scaled so it stays in layer units
   const f = p.fx.map((e) => filterCss(e.S, k0 * e.k)).filter((s) => s !== 'none').join(' ');
   if (f) c.filter = f;
-  drawShape(c, p.L, p.S);
+  if (p.L.type === 'symbol') drawInstance(c, p.L, p.t);
+  else drawShape(c, p.L, p.S);
   c.restore();
+}
+
+let depth = 0;
+
+/** A symbol instance: the symbol's layers at the instance's moment of the symbol, around its registration point. */
+function drawInstance(c: CanvasRenderingContext2D, L: Layer, t: number) {
+  const S = symbolById(L.props.symbol);
+  if (!S || depth > 6) {
+    // the symbol is gone (or nests too deep): a marker keeps the layer visible and selectable
+    c.setLineDash([4, 4]);
+    c.strokeStyle = 'rgba(242,193,78,.8)';
+    c.lineWidth = 2;
+    c.strokeRect(-24, -24, 48, 48);
+    return;
+  }
+  depth++;
+  try {
+    c.translate(-S.ox, -S.oy);
+    drawLayers(c, S, symTime(L.props, S.duration, t));
+  } finally {
+    depth--;
+  }
 }
 
 /** Draw every visible layer, bottom first, in the current (artboard) coordinate system. */

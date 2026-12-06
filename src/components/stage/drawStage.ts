@@ -250,6 +250,20 @@ function drawOverlay(c: CanvasRenderingContext2D, t: number) {
     poly(c, screenCorners(hv, t));
     c.stroke();
   }
+  // inside a symbol: its registration point
+  const S = ed.symbol ? ed.symDef(ed.symbol) : undefined;
+  if (S) {
+    const p = ed.toScreen(S.ox, S.oy);
+    c.save();
+    c.strokeStyle = '#f2c14e';
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.arc(p.x, p.y, 7, 0, Math.PI * 2);
+    c.moveTo(p.x - 11, p.y); c.lineTo(p.x + 11, p.y);
+    c.moveTo(p.x, p.y - 11); c.lineTo(p.x, p.y + 11);
+    c.stroke();
+    c.restore();
+  }
   // the group being edited: dashed outline
   const scope = ed.scope() ? ed.byId(ed.scope()!) : undefined;
   if (scope && ed.shown(scope)) {
