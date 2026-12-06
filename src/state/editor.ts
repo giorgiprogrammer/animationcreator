@@ -3,6 +3,7 @@ import { transOf } from '../core/program';
 import { brushLook, smoothSamples, strokeShape, type BrushKind, type Sample } from '../core/brush';
 import { recognize, type ShapeName } from '../core/shapeAssist';
 import { buildPart, PART_STYLE, type PartDef, type PartStyle } from '../core/parts';
+import { TRACE_PRESETS, traceImage, type TraceOpts, type TraceResult } from '../core/trace';
 import { onAssetChange, getAsset } from '../core/assets';
 import { fillRegion } from '../core/fill';
 import { drawPlaced } from '../core/render';
@@ -98,6 +99,9 @@ export interface UIState {
   lasso: { pts: Pt2[]; add: boolean } | null;
   /** the lasso is clicked point by point (straight sides) */
   lassoPoly: boolean;
+  /** tracing a picture into shapes: the picture, the group of shapes made, the undo step it amends, what came out */
+  trace: { pic: string; group: string; base: string | null; shapes: number; points: number } | null;
+  traceOpts: TraceOpts;
   /** the Help window: the topic shown (null = closed); the guided tour: the step lit up; the guide's language */
   help: string | null;
   tour: { i: number; back: string | null } | null;
@@ -210,7 +214,7 @@ class Editor {
       time: 0, playing: !reduce, tool: 'select', zoom: 1, panX: 0, panY: 0, grid: true, rulers: true, autoKey: false,
       sel: first ? [first.id] : [], selKeys: new Set(), expanded: new Set(this.doc.layers.map((l) => l.id)), folded: new Set(),
       pen: null, editPath: null, editPt: null, editMesh: null, meshSoft: true, wand: { tol: 30, contiguous: true, grow: 2 }, help: null, tour: null, helpLang: helpLang(), weightPic: null, weightCol: 0, wpaint: { mode: 'add', size: 60, strength: 0.5 }, wandSel: null, filling: null, crop: null, clip: null, mute: false, camView: false, hover: null, marquee: null, mouse: null, showLayers: !narrow, showInsp: !narrow, exportTab: null, movie: false, toast: null,
-      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, eraseMode: 'cut', steady: 0.45, hold: 2, kind: 'ink', shapes: false, sym: 'off' }, symAxis: null, strokeSnap: false, bucketGap: 3, partStyle: { ...PART_STYLE }, dropBack: null, recent: [], palOpen: false, lasso: null, lassoPoly: false, stroke: null, drawTarget: null,
+      brush: { size: 6, color: '#ffffff', pressure: true, erase: false, eraseMode: 'cut', steady: 0.45, hold: 2, kind: 'ink', shapes: false, sym: 'off' }, symAxis: null, strokeSnap: false, bucketGap: 3, partStyle: { ...PART_STYLE }, dropBack: null, recent: [], palOpen: false, lasso: null, lassoPoly: false, trace: null, traceOpts: { ...TRACE_PRESETS[2][2] }, stroke: null, drawTarget: null,
       onion: { on: false, mode: 'keys', count: 1 },
       bones: { chain: 2, mode: 'pose' }, boneDraw: null, ikHover: null,
     };
@@ -2474,6 +2478,115 @@ class Editor {
     const tip = def.cat === 'char' ? ' · its arms, legs and head turn at their joints (Bones tool, or Rotation)'
       : layers.some((l) => l.props.swapMode) ? ` · a swap group: key its part to ${def.cat === 'mouth' ? 'talk (or use Lip sync)' : 'blink'}` : '';
     this.toast(`${def.name} added${G ? ` into ${G.name}` : ''}${tip}`);
+  };
+  /* ---------- trace (picture to shapes) ---------- */
+  /** The picture traced with the current settings (null: its pixels are not loaded yet). */
+  private traceOf = (L: Layer): TraceResult | null => {
+    const img = pixelsOf(L.props.asset);
+    return img && traceImage(img, shownMask(L.props, img.width, img.height), this.ui.traceOpts);
+  };
+  /** The traced shapes as layers where the picture is: a group (first) and a shape per colour, front first. */
+  private traceLayers = (L: Layer, res: TraceResult, name: string): Layer[] => {
+    const t = this.curT(), M = mul((L.parent && inv(parentMat(this.doc, L, t))) || ID, worldMat(this.doc, L, t));
+    const rings = res.shapes.map((sh) => sh.rings.map((r) => r.map(([u, v]): Pt2 => { const l = srcToLocal(L.props, u, v); return apply(M, l[0], l[1]) as Pt2; })));
+    const box = (rs: Pt2[][]) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const r of rs) for (const [x, y] of r) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+      return [(x0 + x1) / 2, (y0 + y1) / 2];
+    };
+    const [gx, gy] = box(rings.flat()), G = mkLayer('group', { x: num(gx, 2), y: num(gy, 2), fill: '#99a0ab' }, name);
+    if (L.parent) G.parent = L.parent;
+    const kids = res.shapes.map((sh, i) => {
+      const rs = rings[i], [cx, cy] = box(rs), rel = (r: Pt2[]) => r.map(([x, y]): Pt2 => [num(x - cx, 2), num(y - cy, 2)]);
+      const P = mkLayer('path', {
+        x: num(cx - gx, 2), y: num(cy - gy, 2), pts: rel(rs[0]), subs: rs.slice(1).map(rel),
+        closed: true, smooth: false, fill: sh.color, stroke: sh.color, strokeWidth: 0,
+      }, `Colour ${res.shapes.length - i}`);
+      P.parent = G.id;
+      return P;
+    });
+    return [G, ...kids.reverse()];
+  };
+  /**
+   * Trace a picture into flat-colour shapes (vector trace): a group of shapes in front of it, the picture
+   * hidden. The trace bar stays open to try other settings; each try replaces the shapes.
+   */
+  traceStart = (L: Layer | null = this.primary(), preset?: TraceOpts) => {
+    if (!L || L.type !== 'image') return this.toast('Select a picture to trace it into shapes');
+    if (this.isLocked(L)) return this.toast(`${L.name} is locked`);
+    if (preset) this.ui.traceOpts = { ...preset };
+    const res = this.traceOf(L);
+    if (!res) return this.toast('The picture is still loading: try again in a moment');
+    if (!res.shapes.length) return this.toast('Nothing to trace: the picture is see-through');
+    const ls = this.traceLayers(L, res, `${L.name} (traced)`);
+    this.act(() => {
+      this.doc.layers.splice(this.doc.layers.indexOf(L), 0, ...ls);
+      L.visible = false;
+    });
+    this.ui.trace = { pic: L.id, group: ls[0].id, base: this.past[this.past.length - 1] ?? null, shapes: res.shapes.length, points: res.points };
+    this.ui.folded.add(ls[0].id);
+    this.setSel([ls[0].id]);
+    this.toast(`Traced into ${res.shapes.length === 1 ? 'one shape' : `${res.shapes.length} shapes, one per colour`} · try other settings on the bar, then Done · the photo is hidden, not deleted`);
+  };
+  private traceTimer = 0;
+  /** Change the trace settings: the shapes are traced again a moment later. */
+  setTraceOpts = (patch: Partial<TraceOpts>) => {
+    this.ui.traceOpts = { ...this.ui.traceOpts, ...patch };
+    this.changed();
+    clearTimeout(this.traceTimer);
+    this.traceTimer = window.setTimeout(this.retrace, 120);
+  };
+  /** The trace being tried, if its picture and shapes are still there. */
+  traceSession = () => {
+    const T = this.ui.trace, L = T && this.byId(T.pic), G = T && this.byId(T.group);
+    return T && L && G ? { T, L, G } : null;
+  };
+  private retrace = () => {
+    const S = this.traceSession();
+    if (!S) { this.ui.trace = null; return this.changed(); }
+    const { T, L, G } = S, res = this.traceOf(L);
+    if (!res || !res.shapes.length) return this.toast('Nothing left with these settings');
+    const ls = this.traceLayers(L, res, G.name);
+    ls[0].id = G.id;
+    for (const k of ls.slice(1)) k.parent = G.id;
+    const swap = () => {
+      const old = new Set([G.id, ...descendants(this.doc, G.id).map((l) => l.id)]), i = this.doc.layers.indexOf(G);
+      this.doc.layers = [...this.doc.layers.slice(0, i), ...ls, ...this.doc.layers.slice(i).filter((l) => !old.has(l.id))];
+    };
+    // still the step the trace made: change it rather than add steps to undo
+    if (this.pending === null && T.base !== null && this.past[this.past.length - 1] === T.base && !this.future.length) {
+      swap();
+      this.autosave();
+      this.changed();
+    } else {
+      this.act(swap);
+      T.base = this.past[this.past.length - 1] ?? null;
+    }
+    T.shapes = res.shapes.length;
+    T.points = res.points;
+    this.pruneSel();
+    this.changed();
+  };
+  /** Keep the shapes and close the trace bar. */
+  traceDone = () => {
+    const S = this.traceSession();
+    this.ui.trace = null;
+    this.changed();
+    if (S) this.toast(`${S.G.name}: recolour a shape in the Inspector, erase or cut it, group parts to animate them · the photo is still in Layers (hidden)`);
+  };
+  /** Throw the shapes away and show the picture again. */
+  traceCancel = () => {
+    const S = this.traceSession();
+    this.ui.trace = null;
+    if (S) {
+      const gone = new Set([S.G.id, ...descendants(this.doc, S.G.id).map((l) => l.id)]);
+      this.act(() => {
+        this.doc.layers = this.doc.layers.filter((l) => !gone.has(l.id));
+        S.L.visible = true;
+      });
+      this.setSel([S.L.id]);
+    }
+    this.changed();
   };
   /* ---------- merge ---------- */
   /** The strokes and fills Merge would join: the selected ones and those inside selected groups (top first). */

@@ -63,7 +63,8 @@ export function useKeyboard() {
         return;
       }
       if (e.key === 'Escape') {
-        if (ed.ui.weightPic) ed.stopWeights();
+        if (ed.traceSession()) ed.traceDone();
+        else if (ed.ui.weightPic) ed.stopWeights();
         else if (ed.meshLayer()) ed.exitMeshEdit();
         else if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); }
         else if (ed.ui.lasso) ed.lassoCancel();
@@ -79,6 +80,7 @@ export function useKeyboard() {
       if (e.key === 'Enter') {
         if (ed.ui.pen) { ed.finishPen(false); ed.setTool('select'); return; }
         if (ed.ui.lasso) return ed.lassoFinish();
+        if (ed.traceSession()) return ed.traceDone();
         if (ed.ui.boneDraw) return ed.finishBones();
         if (ed.cropLayer()) return ed.exitCrop();
         if (ed.editPathLayer()) return ed.exitPathEdit();

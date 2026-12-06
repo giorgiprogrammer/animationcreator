@@ -300,6 +300,13 @@ export const TOPICS: Topic[] = [
         t('ამოჭრილ ნაწილს ⊕ pivot სახსარზე გადაუტანე (მაგ. მხარზე) და შეაბრუნე.', 'Move the cut part’s ⊕ pivot to its joint (e.g. the shoulder) and rotate it.'),
       ] },
       { k: 'tip', t: t('ჯოხის ზოლზე: **Tolerance** რამდენად მსგავსი ფერი აიღოს; **Invert** ყველაფერს აბრუნებს (დააწკაპუნე ფონზე, მერე Invert: მთელი პერსონაჟი შემოიხაზება). **Erase** შემოხაზულს შლის და ადგილს ავსებს.', 'On the wand bar: **Tolerance** is how alike the colour must be; **Invert** flips the pick (click the background, then Invert: the whole character is outlined). **Erase** removes what is outlined and fills the spot.') },
+      { k: 'h', t: t('სურათი ვექტორად (Trace)', 'Picture to shapes (Trace)') },
+      { k: 'p', t: t('მონიშნე სურათი და Inspector-ში **Trace to shapes**: სურათი ბრტყელი ფერების ვექტორულ ფორმებად იქცევა, ყოველ ფერს თავისი ფორმა აქვს. მათ ჩვეულებრივ ნახატივით ღებავ, შლი, ჭრი ლასოთი, აჯგუფებ და ამოძრავებ. ფოტო იმალება, არ იშლება.', 'Select a picture and use **Trace to shapes** in the Inspector: the picture becomes flat-colour vector shapes, one per colour. Recolour, erase, cut with the lasso, group and animate them like your own drawing. The photo is hidden, not deleted.') },
+      { k: 'list', items: [
+        t('**Line art:** ქაღალდზე დახატული ნახატის ფოტო: ხაზები სუფთა ფორმებად იქცევა, ქაღალდი ქრება. ხელით ხატე, მერე გააცოცხლე.', '**Line art:** a photo of a drawing on paper: the lines become clean shapes, the paper goes. Draw by hand, then bring it to life.'),
+        t('**Logo, Cartoon, Photo:** რამდენი ფერი და დეტალი. ზოლზე **Colours** და **Detail** ცვლი და შედეგი მაშინვე ხელახლა იხაზება.', '**Logo, Cartoon, Photo:** how many colours and how much detail. Change **Colours** and **Detail** on the bar and it traces again at once.'),
+        t('**No background** ფონის ფერს (ქაღალდს, ერთფეროვან ფონს) აშორებს. **Done** ([[Enter]]) ინახავს, **Cancel** ფოტოს აბრუნებს.', '**No background** leaves out the backdrop colour (paper, a plain background). **Done** ([[Enter]]) keeps it, **Cancel** brings the photo back.'),
+      ] },
     ],
   },
   {

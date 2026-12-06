@@ -1,4 +1,5 @@
-import { Brush, Eraser, Sparkles, Grid3x3, Scissors, Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2, Combine } from 'lucide-react';
+import { Brush, Eraser, Sparkles, Grid3x3, Scissors, Bone, ArrowLeft, Package, PencilLine, Unlink, AudioLines, MonitorPlay, Route, Spline, Video, ChevronLeft, ChevronRight, Copy, Crop, Crosshair, Diamond, Group, Music, Replace, Ungroup, Volume2, FlipHorizontal2, FlipVertical2, ImageUp, PenTool, RotateCcw, SlidersHorizontal, Trash2, Combine, Shapes } from 'lucide-react';
+import { TRACE_PRESETS } from '../../core/trace';
 import { useState } from 'react';
 import { getAsset } from '../../core/assets';
 import { sourceDur } from '../../core/audio';
@@ -426,6 +427,7 @@ function ImageFields({ L }: { L: Layer }) {
       <NumField label="Corner radius" value={P.radius} dec={1} min={0} disabled={dis} onChange={(v) => ed.setStatic('radius', v)} />
       <CropFields L={L} />
       <WarpBox L={L} />
+      <TraceBox L={L} />
       {(P.clips.length > 0 || P.holes.length > 0) && (
         <div className="cutbox">
           <h5><Scissors size={13} /> {P.clips.length ? 'Cut-out part' : 'Picture with parts cut out'}</h5>
@@ -453,6 +455,22 @@ function ImageFields({ L }: { L: Layer }) {
         Corner handles keep the proportions (Shift frees them). Double-click the picture or press Enter to crop it. Animate it with Transform, Opacity and Effects below.
       </p>
     </>
+  );
+}
+
+/** Trace the picture into flat-colour shapes (vector trace). */
+function TraceBox({ L }: { L: Layer }) {
+  const dis = L.locked || !getAsset(L.props.asset), on = ed.ui.trace?.pic === L.id;
+  return (
+    <div className="cutbox">
+      <h5><Shapes size={13} /> Trace to shapes</h5>
+      <div className="chips">
+        {TRACE_PRESETS.map(([name, hint, p]) => (
+          <button key={name} type="button" className="chip" disabled={dis || on} title={hint} onClick={() => ed.traceStart(L, p)}>{name}</button>
+        ))}
+      </div>
+      <p className="note">Turns the picture into flat-colour vector shapes: recolour them, erase, cut, group and animate them like your own drawing. A drawing on paper (Line art) becomes clean lines. The picture is hidden, not deleted.</p>
+    </div>
   );
 }
 

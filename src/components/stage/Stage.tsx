@@ -7,6 +7,7 @@ import { BucketBar } from './BucketBar';
 import { PART_MIME } from '../PartsPanel';
 import { PARTS } from '../../core/parts';
 import { LassoBar } from './LassoBar';
+import { TraceBar } from './TraceBar';
 import { DropperBar, PalettePanel } from './Palette';
 import { WeightBar } from './WeightBar';
 import type { WeightMode } from '../../core/skin';
@@ -229,6 +230,7 @@ export function Stage() {
   const editing = useEd(() => ed.ui.editPath !== null);
   const cropping = useEd(() => ed.ui.crop !== null);
   const weighting = useEd(() => ed.ui.weightPic !== null);
+  const tracing = useEd(() => ed.ui.trace !== null);
   const palOpen = useEd(() => ed.ui.palOpen);
   const [dropping, setDropping] = useState(false);
 
@@ -961,6 +963,7 @@ export function Stage() {
       {tool === 'lasso' && <LassoBar />}
       {palOpen && (tool === 'brush' || tool === 'bucket' || tool === 'dropper') && <PalettePanel />}
       {weighting && <WeightBar />}
+      {tracing && <TraceBar />}
       {dropping && <div id="dropzone">Drop pictures to add them as image layers</div>}
     </section>
   );
