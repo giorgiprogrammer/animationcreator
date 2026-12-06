@@ -6,6 +6,18 @@ import { space } from '../components/stage/Stage';
 import { openFileRef } from '../components/Toolbar';
 import { saveJSON } from '../utils/download';
 import { importFiles, importImages } from '../state/importFiles';
+import { clipText, parseClip } from '../core/clipboard';
+
+/** Ctrl+Shift+V pastes in place; the paste event itself does not say whether Shift was held. */
+let pasteInPlace = false;
+
+/** Copy / cut / paste belong to the page unless a field has focus or text is selected. */
+const nativeClipboard = (e: ClipboardEvent) => {
+  const t = e.target as HTMLElement;
+  if (ed.ui.exportTab || ed.ui.movie || t.closest?.('input,textarea,select,[contenteditable]')) return true;
+  const s = getSelection();
+  return !!s && !s.isCollapsed && String(s).trim() !== '';
+};
 
 const TOOL_KEYS: Record<string, Tool> = { v: 'select', r: 'rect', e: 'ellipse', s: 'star', t: 'text', p: 'pen', b: 'brush', h: 'hand' };
 
@@ -33,6 +45,7 @@ export function useKeyboard() {
         if (!e.repeat) { space.held = true; space.used = false; }
         return;
       }
+      if (mod && k === 'v') pasteInPlace = e.shiftKey;
       if (mod && k === 'd') { e.preventDefault(); ed.duplicateLayers(); return; }
       if (mod && k === 'a') { e.preventDefault(); ed.selectAll(); return; }
       if (mod && k === 'g') { e.preventDefault(); if (e.shiftKey) ed.ungroupSelection(); else ed.groupSelection(); return; }
@@ -119,19 +132,45 @@ export function useKeyboard() {
       if (!space.used) ed.togglePlay();
     };
     const blur = () => { space.held = false; };
-    const paste = (e: ClipboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (ed.ui.exportTab || ed.ui.movie || t.closest?.('input,textarea,select,[contenteditable]')) return;
-      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
-      if (!files.length) return;
+    const copy = (cut: boolean) => (e: ClipboardEvent) => {
+      if (nativeClipboard(e)) return;
       e.preventDefault();
-      void importFiles(files);
+      const c = cut ? ed.cutSelection() : ed.copySelection();
+      if (c) e.clipboardData?.setData('text/plain', clipText(c));
+    };
+    const onCopy = copy(false), onCut = copy(true);
+    const paste = (e: ClipboardEvent) => {
+      if (nativeClipboard(e)) return;
+      const inPlace = pasteInPlace;
+      pasteInPlace = false;
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      const c = parseClip(text);
+      if (c) {
+        e.preventDefault();
+        void ed.paste(c, inPlace);
+        return;
+      }
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+      if (files.length) {
+        e.preventDefault();
+        void importFiles(files);
+        return;
+      }
+      // nothing usable on the system clipboard: the last copy made here
+      if (!text && ed.clipboard) {
+        e.preventDefault();
+        void ed.paste(ed.clipboard, inPlace);
+      }
     };
     addEventListener('keydown', down);
     addEventListener('keyup', up);
     addEventListener('blur', blur);
     addEventListener('paste', paste);
+    addEventListener('copy', onCopy);
+    addEventListener('cut', onCut);
     return () => {
+      removeEventListener('copy', onCopy);
+      removeEventListener('cut', onCut);
       removeEventListener('keydown', down);
       removeEventListener('keyup', up);
       removeEventListener('blur', blur);

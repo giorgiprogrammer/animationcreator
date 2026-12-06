@@ -92,6 +92,15 @@ export async function loadStoredAssets(docs: Doc[]) {
   }
 }
 
+/** Load the stored pictures and sounds among `ids` that this page does not have yet (pasted from another tab). */
+export async function ensureAssets(ids: Iterable<string>) {
+  for (const id of new Set(ids)) {
+    if (!id || store.has(id)) continue;
+    const a = await idb<Asset | undefined>('readonly', (s) => s.get(id));
+    if (a && typeof a.src === 'string') putAsset(a, false);
+  }
+}
+
 /* ---------- import ---------- */
 
 const MAX_SIDE = 2048;

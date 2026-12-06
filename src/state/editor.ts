@@ -3,6 +3,7 @@ import { transOf } from '../core/program';
 import { strokeOutline, type Sample } from '../core/brush';
 import { onAssetChange, getAsset } from '../core/assets';
 import { characterDoc } from '../core/demoCharacter';
+import { clipAssetsReady, cloneLayers, makeClip, type Clip, type KeyItem } from '../core/clipboard';
 import { audioSig, audioTime, bufferFor, playAudio, scrubAudio, setMuted, sourceDur, stopAudio, unlockAudio } from '../core/audio';
 import { frameLoudness, shapeFrames } from '../core/lipsync';
 import { cropOf, geom, pictureRect, pointInPath, pointInStroke, type Bounds } from '../core/geometry';
@@ -564,30 +565,24 @@ class Editor {
     const out: string[] = [];
     this.act(() => {
       for (const L of src) {
-        const block = [L, ...descendants(this.doc, L.id)], ids = new Map(block.map((l) => [l.id, uid()]));
-        const copies = block.map((l) => {
-          const C = JSON.parse(JSON.stringify(l)) as Layer;
-          C.id = ids.get(l.id)!;
-          if (l !== L) C.parent = ids.get(l.parent!)!;
-          for (const p of Object.keys(C.tracks) as AnimKey[])
-            for (const k of C.tracks[p]!) {
-              k.id = uid();
-              if (l === L && (p === 'x' || p === 'y')) k.v = (k.v as number) + 20;
-            }
-          this.ui.expanded.add(C.id);
-          return C;
-        });
+        const copies = cloneLayers([L, ...descendants(this.doc, L.id)]);
+        for (const C of copies) this.ui.expanded.add(C.id);
         const C = copies[0];
         C.name = (L.name + ' copy').slice(0, 60);
         C.locked = false;
-        C.props.x += 20;
-        C.props.y += 20;
+        this.nudge(C, 20);
         this.doc.layers.splice(this.doc.layers.indexOf(L), 0, ...copies);
         out.push(C.id);
       }
     });
     this.setSel(out);
   };
+  /** Move a layer (and its x / y keys) by d in both directions. */
+  private nudge(C: Layer, d: number) {
+    C.props.x += d;
+    C.props.y += d;
+    for (const p of ['x', 'y'] as const) for (const k of C.tracks[p] ?? []) k.v = (k.v as number) + d;
+  }
   /** dir -1 brings the selection forward (towards the top of its group), +1 sends it back. */
   moveLayers = (dir: -1 | 1) => {
     const ls = this.topSelected();
@@ -1174,6 +1169,159 @@ class Editor {
     this.changed();
     this.autosave();
   };
+
+  /* ---------- copy & paste ---------- */
+  /** The last copy, for pasting when the system clipboard cannot be read. */
+  clipboard: Clip | null = null;
+  /** Ctrl+C: the selected sound clip, else the selected keyframes, else the selected layers. */
+  copySelection = (): Clip | null => {
+    let c: Clip | null = null, what = '';
+    const clip = this.selClip(), keys = this.selKeyEntries(), top = this.topSelected();
+    if (clip) {
+      c = makeClip({ what: 'sounds', clips: [{ ...clip, start: 0 }] });
+      what = clip.name;
+    } else if (keys.length) {
+      const order = new Map(this.doc.layers.map((l, i) => [l.id, i]));
+      const ls = [...new Set(keys.map((e) => e.L))].sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+      const t0 = Math.min(...keys.map((e) => e.k.t));
+      c = makeClip({
+        what: 'keys',
+        layers: ls.map((L) => ({ id: L.id, name: L.name, type: L.type })),
+        keys: keys.map((e): KeyItem => ({
+          l: ls.indexOf(e.L), p: e.p, dt: e.k.t - t0, v: e.k.v, ease: e.k.ease,
+          ...(e.k.bz ? { bz: [...e.k.bz] as Bz } : {}),
+          ...(e.p === 'swap' ? { vName: this.byId(String(e.k.v))?.name } : {}),
+        })),
+      });
+      what = `${keys.length} keyframe${keys.length > 1 ? 's' : ''}`;
+    } else if (top.length) {
+      const layers = top.flatMap((L) => [L, ...descendants(this.doc, L.id)]);
+      c = makeClip({ what: 'layers', layers });
+      what = top.length > 1 ? `${top.length} layers` : top[0].name;
+    }
+    if (!c) {
+      this.toast('Select layers, keyframes or a sound to copy');
+      return null;
+    }
+    this.clipboard = c;
+    this.toast(`Copied ${what} · Ctrl+V pastes it here, in another scene or another movie`);
+    return c;
+  };
+  /** Ctrl+X: copy, then delete what was copied. */
+  cutSelection = (): Clip | null => {
+    const c = this.copySelection();
+    if (!c) return null;
+    if (c.what === 'sounds') this.deleteClip();
+    else if (c.what === 'keys') this.deleteSelectedKeys();
+    else this.deleteLayers();
+    this.toast(`Cut ${c.what === 'keys' ? c.keys.length + ' keyframe' + (c.keys.length > 1 ? 's' : '') : c.what === 'sounds' ? c.clips[0].name : 'layers'} · Ctrl+V pastes them`);
+    return c;
+  };
+  /** Paste a clip into the current scene: layers on top (in place with `inPlace`), keys and sounds at the playhead. */
+  paste = async (c: Clip, inPlace = false) => {
+    this.pauseIfPlaying();
+    await clipAssetsReady(c);
+    if (c.what === 'layers') this.pasteLayers(c.layers, inPlace);
+    else if (c.what === 'keys') this.pasteKeys(c.layers, c.keys);
+    else this.pasteSounds(c.clips);
+  };
+  private pasteLayers(src: Layer[], inPlace: boolean) {
+    const ids = new Set(src.map((l) => l.id));
+    const isRoot = (l: Layer) => !l.parent || !ids.has(l.parent);
+    // back into the same group when this scene has it, else at the top level
+    const parentOf = (l: Layer) => {
+      const G = l.parent ? this.byId(l.parent) : null;
+      return G && G.type === 'group' && !this.isLocked(G) ? G.id : null;
+    };
+    // a copy that would land exactly on a layer like it moves on by 20 (again with each paste)
+    const tops = src.filter(isRoot);
+    const hits = (d: number) => tops.some((l) => this.doc.layers.some((o) =>
+      o.type === l.type && (o.parent ?? null) === parentOf(l) && o.props.x === l.props.x + d && o.props.y === l.props.y + d));
+    let shift = 0;
+    if (!inPlace) while (shift < 2000 && hits(shift)) shift += 20;
+    const copies = cloneLayers(src), roots: Layer[] = [];
+    const P = this.primary();
+    this.act(() => {
+      // one block per top layer, inserted in reverse at the same spot so they keep their order
+      const blocks: Layer[][] = [];
+      copies.forEach((C, i) => {
+        if (isRoot(src[i])) blocks.push([C]);
+        else blocks[blocks.length - 1]?.push(C);
+      });
+      const names = new Set(this.doc.layers.map((l) => l.name));
+      for (const block of blocks.reverse()) {
+        const C = block[0], parent = parentOf(C);
+        if (parent) C.parent = parent;
+        else delete C.parent;
+        if (names.has(C.name)) C.name = (C.name + ' copy').slice(0, 60);
+        C.locked = false;
+        if (shift) this.nudge(C, shift);
+        const at = P && (P.parent ?? null) === parent ? this.doc.layers.indexOf(P) : parent ? this.doc.layers.indexOf(this.byId(parent)!) + 1 : 0;
+        this.doc.layers.splice(Math.max(0, at), 0, ...block);
+        for (const l of block) this.ui.expanded.add(l.id);
+        roots.unshift(C);
+      }
+    });
+    this.setSel(roots.map((l) => l.id));
+    const late = copies.some((l) => Object.values(l.tracks).some((tr) => tr!.some((k) => k.t > this.doc.duration + 1e-6)));
+    this.toast(`Pasted ${roots.length > 1 ? roots.length + ' layers' : roots[0].name}${shift ? '' : ' in place'}${late ? ' · some keys are after the end of this scene' : ''}`);
+  }
+  private pasteKeys(from: { id: string; name: string; type: string }[], keys: KeyItem[]) {
+    const order = new Map(this.doc.layers.map((l, i) => [l.id, i]));
+    const sel = this.selLayers().filter((l) => !this.isLocked(l)).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+    const same = (s: { id: string; name: string; type: string }) => {
+      const L = this.byId(s.id) ?? this.doc.layers.find((l) => l.name === s.name && l.type === s.type);
+      return L && !this.isLocked(L) ? [L] : [];
+    };
+    // one copied layer → every selected layer; as many selected as copied → in order; else the same layers by id or name
+    const targets: Layer[][] = sel.length && from.length === 1 ? [sel] : sel.length === from.length ? sel.map((L) => [L]) : from.map(same);
+    if (!targets.some((t) => t.length)) return this.toast('Select the layer to paste the keyframes on');
+    const t0 = this.curT(), fps = this.doc.fps, D = this.doc.duration, made = new Set<string>(), used = new Set<string>();
+    let skipped = 0;
+    this.act(() => {
+      for (const k of keys) {
+        for (const L of targets[k.l] ?? []) {
+          let v = k.v;
+          if (k.p === 'swap') {
+            // the same part, or the part with the same name in this group
+            const kids = L.props.swapMode ? kidsOf(this.doc, L.id) : [];
+            const part = kids.find((c) => c.id === k.v) ?? kids.find((c) => c.name === k.vName);
+            if (!part) { skipped++; continue; }
+            v = part.id;
+          }
+          const t = Math.round((t0 + k.dt) * fps) / fps;
+          if (t > D + 1e-6) { skipped++; continue; }
+          const nk = this.upsertKey(L, k.p, t, v);
+          nk.ease = PMAP[k.p].discrete ? 'hold' : k.ease;
+          if (k.bz) nk.bz = [...k.bz] as Bz;
+          else delete nk.bz;
+          made.add(nk.id);
+          used.add(L.id);
+        }
+      }
+    });
+    if (!made.size) return this.toast(`Nothing pasted: ${skipped ? 'the keys fall after the end of the scene or need a part these layers do not have' : 'no matching layer'}`);
+    this.setSel([...used]);
+    this.ui.selKeys = made;
+    this.changed();
+    this.toast(`Pasted ${made.size} keyframe${made.size > 1 ? 's' : ''} at frame ${Math.round(t0 * fps)}${skipped ? ` · ${skipped} left out (past the end or no such part)` : ''}`);
+  }
+  private pasteSounds(clips: AudioClip[]) {
+    const fps = this.doc.fps, t = clamp(Math.round(this.curT() * fps) / fps, 0, Math.max(0, this.doc.duration - 1 / fps));
+    const made: AudioClip[] = [];
+    const D0 = this.doc.duration;
+    this.act(() => {
+      for (const c of clips) {
+        const n: AudioClip = { ...c, id: uid(), start: num(t + c.start, 4) };
+        this.doc.audio.push(n);
+        made.push(n);
+      }
+      const end = Math.max(...made.map((c) => c.start + c.dur));
+      if (end > this.doc.duration) this.doc.duration = clamp(Math.ceil(end * 10) / 10, 0.5, 120);
+    });
+    this.selectClip(made[made.length - 1].id);
+    this.toast(`Pasted ${made[0].name} at frame ${Math.round(t * fps)}${this.doc.duration > D0 ? ` · scene length is now ${num(this.doc.duration, 1)}s` : ''}`);
+  }
 
   /* ---------- brush, frame-by-frame, onion skin ---------- */
   setBrush = (patch: Partial<BrushOpts>) => {

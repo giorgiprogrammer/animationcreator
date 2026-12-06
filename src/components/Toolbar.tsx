@@ -1,9 +1,10 @@
 import {
-  Brush, Download, FilePlus, Film, ImagePlus, MonitorPlay, Music, Video, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
+  Brush, ClipboardPaste, Copy, Download, FilePlus, Film, Scissors, ImagePlus, MonitorPlay, Music, Video, PersonStanding, FolderOpen, Grid3x3, Hand, Layers, Maximize, MousePointer2, PenTool, Play, Redo2, Ruler, Save,
   SlidersHorizontal, Undo2, ZoomIn, ZoomOut, type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ed, type Tool } from '../state/editor';
+import { copyToClipboard, pasteFromClipboard } from '../state/clipboardActions';
 import { importImages, openSceneFile, pickSounds } from '../state/importFiles';
 import { useVersion } from '../state/hooks';
 import { saveJSON } from '../utils/download';
@@ -55,6 +56,12 @@ function FileMenu() {
           <hr />
           {item(ImagePlus, 'Import image…', importImages, 'I')}
           {item(Music, 'Import sound…', pickSounds)}
+          <hr />
+          {item(Scissors, 'Cut', () => copyToClipboard(true), 'Ctrl X')}
+          {item(Copy, 'Copy', () => copyToClipboard(), 'Ctrl C')}
+          {item(ClipboardPaste, 'Paste', () => pasteFromClipboard(), 'Ctrl V')}
+          {item(ClipboardPaste, 'Paste in place', () => pasteFromClipboard(true), 'Ctrl Shift V')}
+          <hr />
           {item(Download, 'Export…', () => ed.openExport('json'), 'Ctrl E')}
           {item(Film, 'Export video (MP4, GIF)…', () => ed.openExport('video'))}
         </div>

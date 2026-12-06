@@ -73,6 +73,8 @@ function SceneInspector() {
             ['M', 'Mute / unmute sound in the editor'],
             ['C', 'Camera view: the shot as exported'],
             ['B · Alt', 'Brush · erase while held'],
+            ['Ctrl C X V', 'Copy, cut, paste: layers, keyframes or a sound, into any scene'],
+            ['Ctrl Shift V', 'Paste in place'],
             ['O', 'Onion skin'],
             ['Dbl-click · Esc', 'Step into a group · back out'],
             ['Ctrl click', 'Pick a layer inside a group directly'],
