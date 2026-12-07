@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { blankDoc } from '../core/model';
-import { buildPart, PART_CATS, PARTS, type PartCat, type PartDef, type PartStyle } from '../core/parts';
+import { buildPart, INTO_GROUP, PART_CATS, PARTS, type PartCat, type PartDef, type PartStyle } from '../core/parts';
 import { drawSome } from '../core/render';
 import { boundsOf, placeAll } from '../core/scene';
 import { apply } from '../core/mat';
@@ -56,7 +56,7 @@ export function PartsPanel() {
   const items = PARTS.filter((p) => p.cat === cat);
   // the pictures, made again only when the colours change
   const pics = useMemo(() => new Map(items.map((d) => [d.id, thumbOf(d, S)])), [cat, styleKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const face = ['eyes', 'mouth', 'nose', 'brows', 'hair', 'hands', 'head'].includes(cat), P = ed.primary();
+  const face = INTO_GROUP.includes(cat), P = ed.primary(), onFace = face ? ed.partFace() : null;
   return (
     <div className="parts scroll-y">
       <div className="pt-style">
@@ -84,10 +84,14 @@ export function PartsPanel() {
         ))}
       </div>
       <p className="pt-note">
-        {face && P?.type === 'group' && !P.props.swapMode
+        {onFace
+          ? <>Click: it lands on the face of <b>{onFace.H.name}</b>, sized to it. Drag: it goes where you drop it.</>
+          : face && P?.type === 'group' && !P.props.swapMode
           ? <>Goes into <b>{P.name}</b> (selected), so it moves with it.</>
-          : face ? <>Tip: select a head (a group) first and the part goes into it, moving with it.</>
-          : cat === 'char' ? <>Ready to animate: arms, legs and head turn at their joints (Bones tool), the eyes blink, the mouth works with Lip sync.</>
+          : face ? <>Tip: select a character or a head first and the part lands on its face, sized to it.</>
+          : cat === 'char' ? <>Ready to animate: shoulders, elbows, hips, knees and the neck turn at their joints (Bones tool), the eyes blink, the mouth works with Lip sync.</>
+          : cat === 'body' ? <>Bodies come with a blank head: select one, then pick eyes, a mouth, hair, a hat… from the other kinds and they land on its face.</>
+          : cat === 'limbs' ? <>Arms turn at the shoulder and bend at the elbow, legs at the hip and the knee; wings and tails turn at their root.</>
           : <>Everything is made of ordinary shapes: change colours in the Inspector, or break it apart.</>}
       </p>
     </div>

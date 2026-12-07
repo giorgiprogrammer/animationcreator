@@ -2,7 +2,7 @@ import { blankDoc, demoDoc, FPS_OPTIONS, K, mkLayer, nextName, normalize, normal
 import { transOf } from '../core/program';
 import { brushLook, smoothSamples, strokeShape, type BrushKind, type Sample } from '../core/brush';
 import { recognize, type ShapeName } from '../core/shapeAssist';
-import { buildPart, PART_STYLE, type PartDef, type PartStyle } from '../core/parts';
+import { buildPart, buildPartSplit, fitOf, INTO_GROUP, PART_STYLE, type PartDef, type PartStyle } from '../core/parts';
 import { TRACE_PRESETS, traceImage, type TraceOpts, type TraceResult } from '../core/trace';
 import { onAssetChange, getAsset } from '../core/assets';
 import { fillRegion } from '../core/fill';
@@ -2455,13 +2455,30 @@ class Editor {
     this.changed();
   };
   /**
+   * The face a part would go onto: the selected face shape, or the first shape named Face inside the selected
+   * group, with the head (group) it is in. Only when it is shown and not locked.
+   */
+  partFace = (): { F: Layer; H: Layer } | null => {
+    const P = this.primary();
+    if (!P) return null;
+    const isFace = (L: Layer) => L.type !== 'group' && /^face$/i.test(L.name.trim());
+    const F = isFace(P) ? P : P.type === 'group' ? descendants(this.doc, P.id).find(isFace) : undefined;
+    const H = F?.parent ? this.doc.layers.find((l) => l.id === F.parent) : undefined;
+    if (!F || !H || H.props.swapMode || this.isLocked(H) || !this.shown(F)) return null;
+    return { F, H };
+  };
+  /**
    * Put a ready-made part where `at` says (world; else the middle of the view). A face part (eyes, a
-   * mouth, hair…) goes into the selected group, so it moves with the head it was put on.
+   * mouth, hair…) goes into the selected group, so it moves with the head it was put on; clicked with a
+   * character or a head selected, it lands on the face, sized to it: eyes at the eyes, hair on top, the
+   * back of long hair behind the head.
    */
   addPart = (def: PartDef, at?: Pt) => {
+    const fit = fitOf(def), onFace = !at && fit ? this.partFace() : null;
+    if (onFace) return this.addPartOnFace(def, onFace.F, onFace.H, fit!);
     const layers = buildPart(def, this.ui.partStyle), root = layers[0];
     const w = at ?? this.toWorld(this.view.w / 2, this.view.h / 2);
-    const P = this.primary(), face = ['eyes', 'mouth', 'nose', 'brows', 'hair', 'hands', 'head'].includes(def.cat);
+    const P = this.primary(), face = INTO_GROUP.includes(def.cat);
     const G = face && P?.type === 'group' && !P.props.swapMode && !this.isLocked(P) && this.shown(P) ? P : null;
     this.act(() => {
       const q = apply((G && inv(this.worldMat(G))) || ID, w.x, w.y);
@@ -2475,9 +2492,41 @@ class Editor {
       this.ui.folded.add(root.id);
     });
     this.setSel([root.id]);
-    const tip = def.cat === 'char' ? ' · its arms, legs and head turn at their joints (Bones tool, or Rotation)'
+    const tip = def.cat === 'char' || def.cat === 'body' ? ' · its arms, legs and head turn at their joints (Bones tool, or Rotation)'
       : layers.some((l) => l.props.swapMode) ? ` · a swap group: key its part to ${def.cat === 'mouth' ? 'talk (or use Lip sync)' : 'blink'}` : '';
     this.toast(`${def.name} added${G ? ` into ${G.name}` : ''}${tip}`);
+  };
+  /** A face part put on face F (in head H): where the kind of part sits on a face, scaled to the face's width. */
+  private addPartOnFace = (def: PartDef, F: Layer, H: Layer, fit: { dy: number; fw: number }) => {
+    const t = this.curT(), b = boundsOf(this.doc, F, t), S = stateAt(F, t);
+    const M = localMat(S, F.props.ax, F.props.ay), c = apply(M, b.x + b.w / 2, b.y + b.h / 2);
+    const fw = b.w * Math.abs(S.scaleX), fh = b.h * Math.abs(S.scaleY);
+    const k = num(clamp(fw / fit.fw, 0.1, 10), 3);
+    const { front, back } = def.behind ? { front: [] as Layer[], back: buildPart(def, this.ui.partStyle) } : buildPartSplit(def, this.ui.partStyle);
+    const put = (L: Layer) => {
+      L.parent = H.id;
+      L.props.x = num(c[0], 1);
+      L.props.y = num(c[1] + fit.dy * fh, 1);
+      L.props.scaleX = L.props.scaleY = k;
+      this.ui.folded.add(L.id);
+    };
+    this.act(() => {
+      if (front.length) {
+        put(front[0]);
+        this.doc.layers.splice(this.doc.layers.indexOf(H) + 1, 0, ...front);
+      }
+      if (back?.length) {
+        put(back[0]);
+        // behind the face: after it in the list
+        const i = this.doc.layers.indexOf(F) + 1;
+        this.doc.layers.splice(i, 0, ...back);
+      }
+    });
+    const root = front[0] ?? back![0];
+    this.setSel([root.id]);
+    const swap = [...front, ...(back ?? [])].some((l) => l.props.swapMode);
+    const tip = swap ? ` · a swap group: key its part to ${def.cat === 'mouth' ? 'talk (or use Lip sync)' : 'blink'}` : def.behind || back ? ' · behind the face' : '';
+    this.toast(`${def.name} put on ${H.name}${tip}`);
   };
   /* ---------- trace (picture to shapes) ---------- */
   /** The picture traced with the current settings (null: its pixels are not loaded yet). */

@@ -236,20 +236,21 @@ export const TOPICS: Topic[] = [
     id: 'parts', icon: Smile, title: t('მზა ნაწილები', 'Ready-made parts'),
     blocks: [
       { k: 'p', t: t(
-        'ხატვა არ გეხერხება? Layers პანელის **Parts** ჩანართში მზა ნაწილებია: პერსონაჟები, თვალები, პირები, ცხვირები, წარბები, თავები, თმა, ხელები, საუბრის ბუშტები, ეფექტები და დეკორაციები. ყველაფერი ჩვეულებრივი ფორმებითაა აწყობილი, ასე რომ ფერს, ზომას და ფორმას თავისუფლად შეცვლი.',
-        'Not good at drawing? The **Parts** tab of the Layers panel holds ready-made parts: characters, eyes, mouths, noses, brows, heads, hair, hands, speech bubbles, effects and scenery. All are made of ordinary shapes, so colour, size and shape are yours to change.',
+        'ხატვა არ გეხერხება? Layers პანელის **Parts** ჩანართში 200-ზე მეტი მზა ნაწილია: პერსონაჟები, ტანები (Bodies), ხელ-ფეხი, თავები, თვალები, წარბები, ცხვირები, პირები, თმა და წვერი, ქუდები და სათვალეები, ხელის მტევნები, საუბრის ბუშტები, ეფექტები და დეკორაციები. ყველაფერი ჩვეულებრივი ფორმებითაა აწყობილი, ასე რომ ფერს, ზომას და ფორმას თავისუფლად შეცვლი.',
+        'Not good at drawing? The **Parts** tab of the Layers panel holds over 200 ready-made parts: characters, bodies, arms and legs, heads, eyes, brows, noses, mouths, hair and beards, hats and glasses, hands, speech bubbles, effects and scenery. All are made of ordinary shapes, so colour, size and shape are yours to change.',
       ) },
       { k: 'steps', items: [
         t('გახსენი **Parts** ჩანართი (Layers-ის გვერდით).', 'Open the **Parts** tab (next to Layers).'),
         t('ზემოთ აირჩიე ფერები: **Skin** (კანი), **Hair** (თმა), **Colour** (ტანსაცმელი, თვალის გუგა), **Line** (კონტური). **Outline** კონტურს რთავს და თიშავს.', 'Pick colours at the top: **Skin**, **Hair**, **Colour** (clothes, the iris), **Line** (outlines). **Outline** turns the outline on and off.'),
         t('აირჩიე ჯგუფი (Eyes, Mouths…) და დააწკაპუნე ნაწილზე: სცენის შუაში ჩაჯდება. ან გადაათრიე სცენაზე სასურველ ადგილას.', 'Pick a kind (Eyes, Mouths…) and click a part: it lands in the middle of the view. Or drag it onto the stage where you want it.'),
       ] },
-      { k: 'tip', t: t('სახის ნაწილები (თვალები, პირი, ცხვირი, თმა…) მონიშნულ ჯგუფში ჯდება: ჯერ მონიშნე თავი (ჯგუფი) და თვალები მასთან ერთად იმოძრავებს.', 'Face parts (eyes, mouth, nose, hair…) go into the selected group: select a head (a group) first and the eyes move with it.') },
+      { k: 'tip', t: t('სახის ნაწილები (თვალები, პირი, ცხვირი, თმა, ქუდი, სათვალე…) სახეზე ჯდება: ჯერ მონიშნე პერსონაჟი ან თავი და დააწკაპუნე ნაწილზე. თვალები თვალების ადგილას დაჯდება, თმა თავზე, სახის ზომაზე მორგებული, და თავთან ერთად იმოძრავებს. გრძელი თმის უკანა ნაწილი თავის უკან ჩადგება.', 'Face parts (eyes, mouth, nose, hair, a hat, glasses…) land on a face: select a character or a head first, then click the part. Eyes go where eyes go, hair on top, sized to the face, and they move with the head. The back of long hair goes behind the head.') },
       { k: 'list', items: [
-        t('**პერსონაჟები** (Kid, Blob, Cat) მზად არიან ანიმაციისთვის: ხელები, ფეხები და თავი სახსრებზე ბრუნავს (Bones ან Rotation).', '**Characters** (Kid, Blob, Cat) are ready to animate: arms, legs and head turn at their joints (Bones, or Rotation).'),
-        t('**Round, Big shiny, Dot eyes** swap ჯგუფია: Open / Half / Closed. ჩასვი keyframe Closed-ზე და დაახამხამებს.', '**Round, Big shiny and Dot eyes** are swap groups: Open / Half / Closed. Key Closed for a blink.'),
-        t('**მოლაპარაკე პირს** (Talking) Closed / Oh / Open ფორმები აქვს: **Lip sync** ღილაკი მათ თავად იპოვის.', 'The **Talking mouth** has Closed / Oh / Open shapes: the **Lip sync** button finds them itself.'),
-        t('**Long (back)** თმა თავის უკან უნდა იყოს: Layers-ში სახის ქვემოთ გადაათრიე.', '**Long (back)** hair belongs behind the head: drag it below the face in Layers.'),
+        t('**პერსონაჟები** (Kid, Girl, Man, Woman, Grandpa, Robot, Dog, Bunny…) მზად არიან ანიმაციისთვის: მხარი › იდაყვი, თეძო › მუხლი და კისერი სახსრებზე ბრუნავს (Bones ან Rotation).', '**Characters** (Kid, Girl, Man, Woman, Grandpa, Robot, Dog, Bunny…) are ready to animate: shoulder › elbow, hip › knee and the neck turn at their joints (Bones, or Rotation).'),
+        t('**ტანები** (Bodies) სხვადასხვა აღნაგობის (ბავშვი, მოზრდილი, გამხდარი, მსუქანი, ძლიერი) და ტანსაცმლით (მაისური, კაბა, კოსტიუმი, ჰუდი, სვიტერი, ქვედაკაბა…) სუფთა თავით მოდის: მონიშნე და მიამატე თვალები, პირი, თმა.', '**Bodies** come in several builds (kid, adult, slim, chubby, strong) and outfits (T-shirt, dress, suit, hoodie, sweater, skirt…) with a blank head: select one and add eyes, a mouth, hair.'),
+        t('მოხამხამე თვალები (Round, Big shiny, Dot, Eyelashes, Anime, Robot…) swap ჯგუფია: Open / Half / Closed. ჩასვი keyframe Closed-ზე და დაახამხამებს.', 'Blinking eyes (Round, Big shiny, Dot, Eyelashes, Anime, Robot…) are swap groups: Open / Half / Closed. Key Closed for a blink.'),
+        t('**მოლაპარაკე პირს** და **Talking lips**-ს Closed / Oh / Open ფორმები აქვს: **Lip sync** ღილაკი მათ თავად იპოვის.', 'The **Talking mouth** and **Talking lips** have Closed / Oh / Open shapes: the **Lip sync** button finds them itself.'),
+        t('თავის გარეშე დამატებული **Long (back)** თმა თავის უკან უნდა იყოს: Layers-ში სახის ქვემოთ გადაათრიე.', '**Long (back)** hair added on its own belongs behind the head: drag it below the face in Layers.'),
       ] },
     ],
   },
